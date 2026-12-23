@@ -1,7 +1,9 @@
 
 #include "virtual_pup_walk.h"
+#include "sc_nvs.h"
 #include "analyzer.h"
 
+#include "esp_attr.h"
 #include "esp_timer.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -27,26 +29,45 @@ static const char *TAG = "vp_walk";
 
 #define WALK_MAX_BSSID       2048
 #define WALK_MAX_BLE         2048
-#define WALK_MAX_SSID        2048
-#define WALK_WIFI_HASH_SLOTS 4096
-#define WALK_BLE_HASH_SLOTS  4096
-#define WALK_SSID_HASH_SLOTS 4096
+
+#define WALK_SEEN_SLOTS      32768
+#define WALK_SEEN_LIMIT      ((WALK_SEEN_SLOTS * 3) / 4)
 
 typedef struct {
     ap_score_t    wifi[WALK_MAX_BSSID];
     ble_device_t  ble[WALK_MAX_BLE];
     uint16_t      wifi_n;
     uint16_t      ble_n;
-    uint16_t      wifi_index[WALK_WIFI_HASH_SLOTS];
-    uint16_t      ble_index[WALK_BLE_HASH_SLOTS];
-    uint32_t      ssid_hash[WALK_SSID_HASH_SLOTS];
-    uint16_t      ssid_n;
-    bool          high_threat;
-} walk_sets_t;
 
-static walk_sets_t       *s_sets;
+    uint16_t      wifi_index[WALK_MAX_BSSID * 2];
+    uint16_t      ble_index[WALK_MAX_BLE * 2];
+} walk_recs_t;
+
+typedef struct {
+    uint32_t      wifi_seen[WALK_SEEN_SLOTS];
+    uint32_t      ble_seen[WALK_SEEN_SLOTS];
+    uint32_t      ssid_hash[WALK_SEEN_SLOTS];
+    uint32_t      wifi_seen_n;
+    uint32_t      ble_seen_n;
+    uint32_t      ssid_n;
+
+    bool          seen_saturated;
+} walk_seen_t;
+
+#define WALK_WIFI_HASH_SLOTS (WALK_MAX_BSSID * 2)
+#define WALK_BLE_HASH_SLOTS  (WALK_MAX_BLE * 2)
+
+static EXT_RAM_BSS_ATTR walk_seen_t s_seen_store;
+
+static const pup_walk_sink_t *s_sink;
+
+static walk_recs_t       *s_recs;
+static walk_seen_t       *s_seen;
+static bool               s_high_threat;
 static pup_walk_summary_t s_cur;
 static pup_walk_summary_t s_last;
+
+void virtual_pup_walk_set_sink(const pup_walk_sink_t *sink) { s_sink = sink; }
 
 static inline uint32_t now_ms(void) { return (uint32_t)(esp_timer_get_time() / 1000); }
 
@@ -94,20 +115,26 @@ static bool mac_index_insert(uint16_t index[], uint16_t slots,
     return false;
 }
 
-static bool ssid_hash_add(uint32_t v)
+static bool seen_add(uint32_t *set, uint32_t *count, uint32_t v)
 {
-    if (!s_sets) return false;
+    if (!s_seen) return false;
     if (!v) v = 1u;
-    uint16_t pos = (uint16_t)(v & (WALK_SSID_HASH_SLOTS - 1));
-    for (uint16_t probe = 0; probe < WALK_SSID_HASH_SLOTS; probe++) {
-        if (s_sets->ssid_hash[pos] == v) return false;
-        if (!s_sets->ssid_hash[pos]) {
-            if (s_sets->ssid_n >= WALK_MAX_SSID) return false;
-            s_sets->ssid_hash[pos] = v;
-            s_sets->ssid_n++;
+
+    if (*count >= WALK_SEEN_LIMIT) {
+
+        s_seen->seen_saturated = true;
+        return false;
+    }
+
+    uint32_t pos = v & (WALK_SEEN_SLOTS - 1);
+    for (uint32_t probe = 0; probe < WALK_SEEN_SLOTS; probe++) {
+        if (set[pos] == v) return false;
+        if (!set[pos]) {
+            set[pos] = v;
+            (*count)++;
             return true;
         }
-        pos = (uint16_t)((pos + 1) & (WALK_SSID_HASH_SLOTS - 1));
+        pos = (pos + 1) & (WALK_SEEN_SLOTS - 1);
     }
     return false;
 }
@@ -115,7 +142,7 @@ static bool ssid_hash_add(uint32_t v)
 static void save_last(void)
 {
     nvs_handle_t h;
-    if (nvs_open(PW_NS, NVS_READWRITE, &h) != ESP_OK) return;
+    if (sc_nvs_open(PW_NS, NVS_READWRITE, &h) != ESP_OK) return;
     ESP_ERROR_CHECK_WITHOUT_ABORT(nvs_set_u32(h, PW_K_ID,    s_last.walk_id));
     ESP_ERROR_CHECK_WITHOUT_ABORT(nvs_set_u32(h, PW_K_DUR,   s_last.duration_sec));
     ESP_ERROR_CHECK_WITHOUT_ABORT(nvs_set_u16(h, PW_K_WIFI,  s_last.wifi_unique_bssid));
@@ -139,7 +166,7 @@ void virtual_pup_walk_init(void)
     strcpy(s_last.mood, "content");
 
     nvs_handle_t h;
-    if (nvs_open(PW_NS, NVS_READONLY, &h) == ESP_OK) {
+    if (sc_nvs_open(PW_NS, NVS_READONLY, &h) == ESP_OK) {
         nvs_get_u32(h, PW_K_ID,    &s_last.walk_id);
         nvs_get_u32(h, PW_K_DUR,   &s_last.duration_sec);
         nvs_get_u16(h, PW_K_WIFI,  &s_last.wifi_unique_bssid);
@@ -160,10 +187,23 @@ void virtual_pup_walk_init(void)
 void virtual_pup_walk_start(void)
 {
     virtual_pup_walk_release();
-    s_sets = heap_caps_calloc(1, sizeof(walk_sets_t), MALLOC_CAP_SPIRAM);
-    if (!s_sets)
-        ESP_LOGE(TAG, "walk sets alloc failed (%u B) — unique tracking off",
-                 (unsigned)sizeof(walk_sets_t));
+    s_recs = heap_caps_calloc(1, sizeof(walk_recs_t), MALLOC_CAP_SPIRAM);
+
+    memset(&s_seen_store, 0, sizeof(s_seen_store));
+    s_seen = &s_seen_store;
+    s_high_threat = false;
+
+    ESP_LOGI(TAG, "walk sets: records %u B (%u AP @ %u B, %u BLE @ %u B), "
+                  "counters %u B static | largest SPIRAM block %u B",
+             (unsigned)sizeof(walk_recs_t),
+             (unsigned)WALK_MAX_BSSID, (unsigned)sizeof(ap_score_t),
+             (unsigned)WALK_MAX_BLE,   (unsigned)sizeof(ble_device_t),
+             (unsigned)sizeof(walk_seen_t),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM));
+
+    if (!s_recs)
+        ESP_LOGW(TAG, "walk records alloc failed (%u B) — counting only, "
+                      "no per-device list", (unsigned)sizeof(walk_recs_t));
     memset(&s_cur,  0, sizeof(s_cur));
     s_cur.active     = true;
     s_cur.walk_id    = s_last.walk_id + 1;
@@ -176,25 +216,38 @@ void virtual_pup_walk_note_wifi_ap(const ap_score_t *ap, bool safe_candidate)
 {
     if (!s_cur.active || !ap || ap->suppressed) return;
 
-    if (s_sets) {
-        int16_t idx = mac_index_find(s_sets->wifi_index, WALK_WIFI_HASH_SLOTS,
-                                     s_sets->wifi, sizeof(s_sets->wifi[0]),
+    if (s_seen) {
+        if (seen_add(s_seen->wifi_seen, &s_seen->wifi_seen_n, mac_hash(ap->bssid))) {
+            s_cur.wifi_unique_bssid = (s_seen->wifi_seen_n > UINT16_MAX)
+                                    ? UINT16_MAX : (uint16_t)s_seen->wifi_seen_n;
+
+            if (s_sink && s_sink->on_new_wifi) s_sink->on_new_wifi(ap, s_cur.walk_id);
+        }
+        if (ap->ssid[0] && seen_add(s_seen->ssid_hash, &s_seen->ssid_n,
+                                    fnv1a(ap->ssid))) {
+            s_cur.wifi_unique_ssid = (s_seen->ssid_n > UINT16_MAX)
+                                   ? UINT16_MAX : (uint16_t)s_seen->ssid_n;
+        }
+    }
+
+    if (s_recs) {
+        int16_t idx = mac_index_find(s_recs->wifi_index, WALK_WIFI_HASH_SLOTS,
+                                     s_recs->wifi, sizeof(s_recs->wifi[0]),
                                      offsetof(ap_score_t, bssid), ap->bssid);
         if (idx >= 0) {
-            s_sets->wifi[idx] = *ap;
-        } else if (s_sets->wifi_n < WALK_MAX_BSSID &&
-                   mac_index_insert(s_sets->wifi_index, WALK_WIFI_HASH_SLOTS,
-                                    s_sets->wifi_n, ap->bssid)) {
-            s_sets->wifi[s_sets->wifi_n] = *ap;
-            s_sets->wifi_n++;
-            s_cur.wifi_unique_bssid = s_sets->wifi_n;
+            s_recs->wifi[idx] = *ap;
+        } else if (s_recs->wifi_n < WALK_MAX_BSSID &&
+                   mac_index_insert(s_recs->wifi_index, WALK_WIFI_HASH_SLOTS,
+                                    s_recs->wifi_n, ap->bssid)) {
+            s_recs->wifi[s_recs->wifi_n] = *ap;
+            s_recs->wifi_n++;
+        } else {
+
+            if (s_cur.dropped_wifi < UINT16_MAX) s_cur.dropped_wifi++;
         }
-
-        if (ap->ssid[0] && ssid_hash_add(fnv1a(ap->ssid)))
-            s_cur.wifi_unique_ssid = s_sets->ssid_n;
-
-        if (ap->threat_level >= THREAT_HIGH) s_sets->high_threat = true;
     }
+
+    if (ap->threat_level >= THREAT_HIGH) s_high_threat = true;
 
     if (ap->threat_level >= THREAT_MEDIUM) s_cur.threat_events++;
     else if (ap->threat_level == THREAT_LOW) s_cur.interesting_sniffs++;
@@ -205,22 +258,29 @@ void virtual_pup_walk_note_ble_device(const ble_device_t *d)
 {
     if (!s_cur.active || !d || d->suppressed) return;
 
-    if (s_sets) {
-        int16_t idx = mac_index_find(s_sets->ble_index, WALK_BLE_HASH_SLOTS,
-                                     s_sets->ble, sizeof(s_sets->ble[0]),
+    if (s_seen && seen_add(s_seen->ble_seen, &s_seen->ble_seen_n, mac_hash(d->addr))) {
+        s_cur.ble_unique_devices = (s_seen->ble_seen_n > UINT16_MAX)
+                                 ? UINT16_MAX : (uint16_t)s_seen->ble_seen_n;
+        if (s_sink && s_sink->on_new_ble) s_sink->on_new_ble(d, s_cur.walk_id);
+    }
+
+    if (s_recs) {
+        int16_t idx = mac_index_find(s_recs->ble_index, WALK_BLE_HASH_SLOTS,
+                                     s_recs->ble, sizeof(s_recs->ble[0]),
                                      offsetof(ble_device_t, addr), d->addr);
         if (idx >= 0) {
-            s_sets->ble[idx] = *d;
-        } else if (s_sets->ble_n < WALK_MAX_BLE &&
-                   mac_index_insert(s_sets->ble_index, WALK_BLE_HASH_SLOTS,
-                                    s_sets->ble_n, d->addr)) {
-            s_sets->ble[s_sets->ble_n] = *d;
-            s_sets->ble_n++;
-            s_cur.ble_unique_devices = s_sets->ble_n;
+            s_recs->ble[idx] = *d;
+        } else if (s_recs->ble_n < WALK_MAX_BLE &&
+                   mac_index_insert(s_recs->ble_index, WALK_BLE_HASH_SLOTS,
+                                    s_recs->ble_n, d->addr)) {
+            s_recs->ble[s_recs->ble_n] = *d;
+            s_recs->ble_n++;
+        } else {
+            if (s_cur.dropped_ble < UINT16_MAX) s_cur.dropped_ble++;
         }
-
-        if (d->threat_level >= THREAT_HIGH) s_sets->high_threat = true;
     }
+
+    if (d->threat_level >= THREAT_HIGH) s_high_threat = true;
 
     if (d->threat_level >= THREAT_MEDIUM) s_cur.threat_events++;
     else if (d->threat_level == THREAT_LOW) s_cur.interesting_sniffs++;
@@ -244,24 +304,24 @@ void virtual_pup_walk_get_last(pup_walk_summary_t *out)
     if (out) *out = s_last;
 }
 
-uint16_t virtual_pup_walk_wifi_count(void) { return s_sets ? s_sets->wifi_n : 0; }
-uint16_t virtual_pup_walk_ble_count(void)  { return s_sets ? s_sets->ble_n : 0; }
+uint16_t virtual_pup_walk_wifi_count(void) { return s_recs ? s_recs->wifi_n : 0; }
+uint16_t virtual_pup_walk_ble_count(void)  { return s_recs ? s_recs->ble_n : 0; }
 
 const ap_score_t *virtual_pup_walk_wifi_at(uint16_t idx)
 {
-    return (s_sets && idx < s_sets->wifi_n) ? &s_sets->wifi[idx] : NULL;
+    return (s_recs && idx < s_recs->wifi_n) ? &s_recs->wifi[idx] : NULL;
 }
 
 const ble_device_t *virtual_pup_walk_ble_at(uint16_t idx)
 {
-    return (s_sets && idx < s_sets->ble_n) ? &s_sets->ble[idx] : NULL;
+    return (s_recs && idx < s_recs->ble_n) ? &s_recs->ble[idx] : NULL;
 }
 
 void virtual_pup_walk_release(void)
 {
-    if (!s_sets) return;
-    heap_caps_free(s_sets);
-    s_sets = NULL;
+    if (s_recs) { heap_caps_free(s_recs); s_recs = NULL; }
+
+    s_seen = NULL;
 }
 
 static uint16_t compute_xp(const pup_walk_summary_t *w, bool high_threat)
@@ -287,7 +347,7 @@ bool virtual_pup_walk_end(pup_walk_summary_t *out)
     s_cur.active       = false;
     s_cur.ended_ms     = now_ms();
     s_cur.duration_sec = (s_cur.ended_ms - s_cur.started_ms) / 1000;
-    s_cur.xp_awarded   = compute_xp(&s_cur, s_sets && s_sets->high_threat);
+    s_cur.xp_awarded   = compute_xp(&s_cur, s_high_threat);
 
     if (s_cur.threat_events > 0)
         strcpy(s_cur.mood, "alert");

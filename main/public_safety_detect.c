@@ -1,4 +1,5 @@
 #include "public_safety_detect.h"
+#include "esp_attr.h"
 #include "eui_db.h"
 #include <string.h>
 #include <ctype.h>
@@ -58,7 +59,7 @@ static bool ps_subtype_from_name(const char *s, ps_device_type_t *dt, uint8_t *c
     return false;
 }
 
-static ps_result_t s_last;
+static EXT_RAM_BSS_ATTR ps_result_t s_last;
 
 void public_safety_begin(ps_result_t *r)
 {

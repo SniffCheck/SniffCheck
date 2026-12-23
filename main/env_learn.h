@@ -19,7 +19,10 @@ extern "C" {
 void env_learn_init(uint32_t boot_count);
 
 void env_learn_scan_begin(void);
-void env_learn_scan_ap(const uint8_t bssid[6], const char *ssid);
+
+void env_learn_scan_ap(const uint8_t bssid[6], const char *ssid, int8_t rssi);
+
+#define ENV_LM_RSSI_FLOOR  (-75)
 void env_learn_scan_end(void);
 
 typedef struct {
@@ -39,6 +42,8 @@ typedef struct {
     uint8_t  idx;
     uint8_t  landmarks;
     uint8_t  quality;
+
+    uint8_t  variants;
     bool     known;
     bool     current;
     uint32_t scans;
@@ -46,6 +51,10 @@ typedef struct {
 } env_entry_t;
 
 int env_learn_list(env_entry_t *out, int max);
+
+int env_learn_variants(int idx, env_entry_t *out, int max);
+
+void env_learn_detach(int idx);
 
 typedef struct {
     uint64_t unit;
@@ -60,6 +69,14 @@ int env_learn_detail(int idx, env_landmark_t *out, int max);
 void env_learn_label(int idx, const char *label);
 void env_learn_forget(int idx);
 void env_learn_landmark_pin(int idx, uint64_t unit, bool pin);
+
+bool env_learn_landmark_add(int idx, const uint8_t bssid[6], const char *ssid,
+                            int8_t rssi);
+
+void env_learn_landmark_rename(int idx, uint64_t unit, const char *name);
+
+bool env_learn_is_enabled(void);
+void env_learn_set_enabled(bool on);
 void env_learn_landmark_delete(int idx, uint64_t unit);
 
 bool env_learn_is_fixture(uint64_t unit);

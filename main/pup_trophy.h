@@ -75,6 +75,8 @@ uint8_t     pup_trophy_icon(uint16_t id);
 uint32_t    pup_trophy_boot_earned(uint16_t id);
 uint32_t    pup_trophy_scent_count(void);
 
+uint32_t    pup_trophy_scan_count(void);
+
 void pup_trophy_dump(void);
 
 #ifdef __cplusplus

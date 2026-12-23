@@ -19,6 +19,7 @@
 #define EUI_KIND_BT_UUID16       11
 #define EUI_KIND_BT_UUID32       12
 #define EUI_KIND_BT_UUID128      13
+#define EUI_KIND_BT_APPEARANCE   14
 #define EUI_KIND_MFG_RULE        20
 #define EUI_KIND_APPLE_SUBTYPE   21
 #define EUI_KIND_MS_SUBTYPE      22
@@ -163,6 +164,9 @@ const char *eui_lookup_company(uint16_t cid,
                                uint16_t *flags_out, uint8_t *class_out);
 const char *eui_lookup_uuid16(uint16_t uuid,
                               uint16_t *flags_out, uint8_t *class_out);
+
+const char *eui_lookup_appearance(uint16_t appearance, uint16_t *flags_out,
+                                  uint8_t *class_out);
 const char *eui_lookup_uuid32(uint32_t uuid,
                               uint16_t *flags_out, uint8_t *class_out);
 const char *eui_lookup_uuid128(const uint8_t uuid[16],

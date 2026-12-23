@@ -520,6 +520,7 @@ static const char DASH_HTML[] =
 "<symbol id=ic-folder viewBox=\"0 0 24 24\"><path fill=currentColor d=\"M3 6.5A1.5 1.5 0 0 1 4.5 5h4.2l1.8 2h9A1.5 1.5 0 0 1 21 8.5v9A1.5 1.5 0 0 1 19.5 19h-15A1.5 1.5 0 0 1 3 17.5v-11Z\"/></symbol>"
 "<symbol id=ic-file viewBox=\"0 0 24 24\"><g fill=none stroke=currentColor stroke-width=1.8 stroke-linejoin=round><path d=\"M6.5 3.5h7l5 5v12h-12v-17Z\"/><path d=\"M13.5 3.5v5h5\"/></g></symbol>"
 "<symbol id=ic-caret viewBox=\"0 0 24 24\"><path fill=currentColor d=\"M9 5.5 16.5 12 9 18.5Z\"/></symbol>"
+"<symbol id=ic-canary viewBox=\"0 0 24 24\"><g fill=none stroke=currentColor stroke-width=2 stroke-linecap=round stroke-linejoin=round><path d=\"M15 5a4 4 0 0 0-4 4c0 3-2 4-4 5 2 3 5 4 8 4a6 6 0 0 0 6-6V7\"/><path d=\"M11 13c2 1 4 1 6 0\"/><path d=\"M21 7l-3 2\"/><path d=\"M7 18l-3 3\"/><circle cx=15 cy=8 r=.6 fill=currentColor stroke=none/></g></symbol>"
 "<symbol id=ic-scan viewBox=\"0 0 24 24\"><g fill=none stroke=currentColor stroke-width=2 stroke-linecap=round><path d=\"M3 8V5.5A2.5 2.5 0 0 1 5.5 3H8\"/><path d=\"M16 3h2.5A2.5 2.5 0 0 1 21 5.5V8\"/><path d=\"M21 16v2.5a2.5 2.5 0 0 1-2.5 2.5H16\"/><path d=\"M8 21H5.5A2.5 2.5 0 0 1 3 18.5V16\"/><path d=\"M7 12h10\"/></g></symbol>"
 #endif
 "<symbol id=ic-tabs viewBox=\"0 0 24 24\"><g fill=currentColor><rect x=3 y=3 width=7.5 height=7.5 rx=1.6/><rect x=13.5 y=3 width=7.5 height=7.5 rx=1.6/><rect x=3 y=13.5 width=7.5 height=7.5 rx=1.6/><rect x=13.5 y=13.5 width=7.5 height=7.5 rx=1.6/></g></symbol>"
@@ -1520,7 +1521,18 @@ static esp_err_t root_get(httpd_req_t *req)
     httpd_resp_set_type(req, "text/html");
 
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    return httpd_resp_send(req, DASH_HTML, sizeof(DASH_HTML) - 1);
+
+    esp_err_t err = httpd_resp_send(req, DASH_HTML, sizeof(DASH_HTML) - 1);
+
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "root_get failed: %s | INT free=%u largest=%u | DMA free=%u largest=%u",
+                 esp_err_to_name(err),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+                 (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA),
+                 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
+    }
+    return err;
 }
 
 static esp_err_t logo_get(httpd_req_t *req)

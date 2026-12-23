@@ -1,0 +1,14 @@
+sdr - receive-only SDR app for the SniffCheck wsc5 platform. Private, not distributed.
+
+The code in this directory is written for this project. The hardware knowledge
+it depends on is not ours. The ESP32-C5 RF-dump register map, the SRAM bank
+ownership rules, the libphy tuning and gain call sequences, and the measured
+tuning ranges come from:
+
+  ESPsoup, Peter Holzhauser and contributors, GPL-3.0-or-later
+    https://github.com/pit711/espsoup-firmware
+  ESPARGOS esp-sdr, GPL-3.0-or-later
+    https://github.com/ESPARGOS/esp-sdr
+  C5VRX by konradit (credited by ESPsoup for the Wi-Fi-path tuning idea), GPL-3.0-only
+
+If this code is ever distributed, review it against those licences first.

@@ -1,4 +1,5 @@
 #include "medical_responder_detect.h"
+#include "esp_attr.h"
 #include <string.h>
 #include <ctype.h>
 #include <stdio.h>
@@ -91,7 +92,7 @@ static void mr_add_evidence(mr_result_t *r, uint8_t layer, const mr_rule_t *rule
     }
 }
 
-static mr_result_t s_last;
+static EXT_RAM_BSS_ATTR mr_result_t s_last;
 
 void medical_responder_begin(mr_result_t *r)
 {

@@ -321,16 +321,21 @@ device_classes:
 
 covered_list:
   - "Huawei"
-  - "ZTE"
+  - "ZTE Corporation"
+  - "Shanghai ZTE"
   - "Hytera"
   - "Hikvision"
-  - "Dahua"
+  - "Dahua Technology"
   - "Kaspersky"
   - "China Mobile"
   - "China Telecom"
-  - "Pacific Networks"
-  - "ComNet"
+  - "Pacific Networks Corp"
+  - "ComNet (USA)"
   - "China Unicom"
+  - "SZ DJI"
+  - "DJI Baiwang"
+  - "Autel Robotics"
+  - "Digitalsystem Technology"
 
 fcc_router_approved:
   - vendor: "Netgear"
@@ -584,17 +589,6 @@ vehicle_prefixes:
   - prefix: "00:04:EF"
     name: "Polestar"
 
-# ── Rogue-AP hardware platforms (evidence tier, NOT a verdict) ──────────
-# OUIs commonly used to *build* rogue-AP / pentest rigs. Presence is
-# EVIDENCE, never a conviction: a Raspberry Pi or ALFA adapter is legitimate,
-# general-purpose hardware that vastly more often runs Pi-hole, Home
-# Assistant, a media box or a research laptop than an attack. These get the
-# soft ROGUE-HW? class (no F_MALICIOUS) and surface as a device-identity fact
-# plus an evidence note; they only escalate when corroborated by observed
-# behavior (twin / KARMA / deauth / open-clone). Hak5 owns no IEEE OUI of its
-# own — its gear rides on third-party radios and spoofed MACs — so none of
-# these prefixes identify "a Hak5"; at most they identify the build platform.
-# `name` overrides the IEEE vendor string for display where it clarifies.
 rogue_hw_prefixes:
   - prefix: "00:13:37"
     name: "Orient Power (00:13:37 — also Wi-Fi Pineapple default-spoof MAC)"
@@ -616,8 +610,4 @@ rogue_hw_prefixes:
   - prefix: "2C:CF:67"
     notes: "Raspberry Pi (Trading) Ltd — Pi 5 OUI"
 
-# Genuinely-malicious OUIs → hard block (EUI_FLAG_KNOWN_MALICIOUS). Empty by
-# design: no vendor currently ships hardware whose OUI *alone* proves hostile
-# intent. Add an entry only for an OUI uniquely assigned to attack hardware,
-# never a general-purpose build platform (see rogue_hw_prefixes above).
 malicious_prefixes: []

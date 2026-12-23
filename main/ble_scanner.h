@@ -2,6 +2,8 @@
 
 #include "esp_err.h"
 #include "drone_rid.h"
+#include "svc_data.h"
+#include "ble_rotation.h"
 #include "sc_profile.h"
 #include <stdint.h>
 #include <stdbool.h>
@@ -31,6 +33,12 @@ typedef enum {
     BLE_CLASS_SRC_DRONE_RID,
     BLE_CLASS_SRC_UUID16,
 } ble_class_source_t;
+
+#define BLE_MESH_BEACON   0x01
+#define BLE_MESH_MESSAGE  0x02
+#define BLE_MESH_PB_ADV   0x04
+#define BLE_MESH_PROV_SVC 0x08
+#define BLE_MESH_PROXY    0x10
 
 typedef struct {
     uint8_t            addr[6];
@@ -93,6 +101,8 @@ typedef struct {
     uint8_t            name_rule_class;
     uint8_t            name_rule_kind;
 
+    uint8_t            mesh;
+
     bool               is_airtag;
     bool               find_my_separated;
     bool               scannable;
@@ -111,6 +121,10 @@ typedef struct {
 
     bool               has_rid;
     drone_rid_t        drone;
+
+    svc_data_t         svc;
+
+    ble_rot_t          rot;
 
     int32_t            _rssi_sum;
     uint16_t           _rssi_count;

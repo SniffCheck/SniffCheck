@@ -1,4 +1,5 @@
 #include "wifi_csi_probe.h"
+#include "wifi_owner.h"
 
 #include "sdkconfig.h"
 #include "esp_wifi.h"
@@ -50,20 +51,20 @@ esp_err_t wifi_csi_probe_run(uint8_t channel, uint32_t window_ms)
         .filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT | WIFI_PROMIS_FILTER_MASK_DATA,
     };
     esp_wifi_set_promiscuous_filter(&filt);
-    esp_wifi_set_promiscuous(true);
-    esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
+    wifi_owner_set_promiscuous(WIFI_OWNER_SCANNER, true);
+    wifi_owner_set_channel(WIFI_OWNER_SCANNER, channel, WIFI_SECOND_CHAN_NONE);
 
     wifi_csi_config_t cfg;
     esp_err_t err = esp_wifi_get_csi_config(&cfg);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "get_csi_config failed: %s", esp_err_to_name(err));
-        esp_wifi_set_promiscuous(false);
+        wifi_owner_set_promiscuous(WIFI_OWNER_SCANNER, false);
         return err;
     }
     err = esp_wifi_set_csi_config(&cfg);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "set_csi_config failed: %s", esp_err_to_name(err));
-        esp_wifi_set_promiscuous(false);
+        wifi_owner_set_promiscuous(WIFI_OWNER_SCANNER, false);
         return err;
     }
 
@@ -72,7 +73,7 @@ esp_err_t wifi_csi_probe_run(uint8_t channel, uint32_t window_ms)
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "set_csi(true) failed: %s", esp_err_to_name(err));
         esp_wifi_set_csi_rx_cb(NULL, NULL);
-        esp_wifi_set_promiscuous(false);
+        wifi_owner_set_promiscuous(WIFI_OWNER_SCANNER, false);
         return err;
     }
 
@@ -82,7 +83,7 @@ esp_err_t wifi_csi_probe_run(uint8_t channel, uint32_t window_ms)
 
     esp_wifi_set_csi(false);
     esp_wifi_set_csi_rx_cb(NULL, NULL);
-    esp_wifi_set_promiscuous(false);
+    wifi_owner_set_promiscuous(WIFI_OWNER_SCANNER, false);
 
     s_result = (wifi_csi_result_t){
         .supported = true, .ran = true,

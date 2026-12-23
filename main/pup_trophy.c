@@ -1,4 +1,5 @@
 #include "pup_trophy.h"
+#include "sc_nvs.h"
 #include "pup_trophy_icons.h"
 
 #include <string.h>
@@ -351,7 +352,7 @@ static void load_blob(nvs_handle_t h, const char *key, void *dst, size_t cap)
 void pup_trophy_init(void)
 {
     nvs_handle_t h;
-    if (nvs_open(PT_NS, NVS_READONLY, &h) == ESP_OK) {
+    if (sc_nvs_open(PT_NS, NVS_READONLY, &h) == ESP_OK) {
         load_blob(h, PT_K_COUNTS, s_counts, sizeof(s_counts));
         load_blob(h, PT_K_EARNED, s_earned, sizeof(s_earned));
         load_blob(h, PT_K_BOOTS,  s_boots,  sizeof(s_boots));
@@ -363,10 +364,12 @@ void pup_trophy_init(void)
              (unsigned)s_counts[TC_SCENTS], (unsigned)s_counts[TC_SCANS]);
 }
 
+uint32_t pup_trophy_scan_count(void) { return s_counts[TC_SCANS]; }
+
 static void pup_trophy_save(bool earned_dirty)
 {
     nvs_handle_t h;
-    esp_err_t err = nvs_open(PT_NS, NVS_READWRITE, &h);
+    esp_err_t err = sc_nvs_open(PT_NS, NVS_READWRITE, &h);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "save open failed: %s", esp_err_to_name(err));
         return;

@@ -1,4 +1,5 @@
 #include "virtual_pup.h"
+#include "sc_nvs.h"
 
 #include <math.h>
 #include <string.h>
@@ -83,7 +84,7 @@ const char *virtual_pup_title_label(vp_title_t title)
 static void virtual_pup_save(void)
 {
     nvs_handle_t h;
-    esp_err_t err = nvs_open(VP_NS, NVS_READWRITE, &h);
+    esp_err_t err = sc_nvs_open(VP_NS, NVS_READWRITE, &h);
     if (err != ESP_OK) {
         ESP_LOGW(TAG, "save open failed: %s", esp_err_to_name(err));
         return;
@@ -108,7 +109,7 @@ void virtual_pup_init(uint32_t boot_count)
     s_cur_boot = (boot_count == 0) ? 1 : boot_count;
 
     nvs_handle_t h;
-    if (nvs_open(VP_NS, NVS_READONLY, &h) == ESP_OK) {
+    if (sc_nvs_open(VP_NS, NVS_READONLY, &h) == ESP_OK) {
         nvs_get_u32(h, VP_K_WIFI, &s_wifi);
         nvs_get_u32(h, VP_K_BLE, &s_ble);
         nvs_get_u64(h, VP_K_XP, &s_xp);

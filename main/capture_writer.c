@@ -1,4 +1,7 @@
 #include "capture_writer.h"
+#include "frame_parser.h"
+
+#include "threat_rules.h"
 #include "public_safety_detect.h"
 #include "medical_responder_detect.h"
 #include "pcap_capture.h"
@@ -33,7 +36,7 @@ static const char *TAG = "sc_capwrt";
 
 #ifndef SNIFFCHECK_SCHEMA_VER
 
-#define SNIFFCHECK_SCHEMA_VER  "1.32.0"
+#define SNIFFCHECK_SCHEMA_VER  "1.33.0"
 #endif
 
 #define LINE_BUF  3072
@@ -131,17 +134,8 @@ static const char *class_source_str(uint8_t cs)
     }
 }
 
-typedef struct {
-    const char *rule_id;
-    const char *severity;
-    const char *target_kind;
-    const char *message;
-} threat_rule_t;
-static int collect_ap_threat_rules(const ap_score_t *ap, threat_rule_t *out);
-static int collect_ble_threat_rules(const ble_device_t *d, threat_rule_t *out);
 static int append_threat_rule_ids(char *line, int n,
                                   const threat_rule_t *r, int count);
-#define THREAT_RULES_MAX 12
 
 static const char *ssid_cat_str(ssid_category_t c)
 {
@@ -396,7 +390,7 @@ static void capture_emit_wifi_ap_internal(const ap_score_t *ap, uint16_t scan_in
         "\"vendor\":\"%s\",\"vendor_match_len\":%u,\"device_class\":%u,\"eui_flags\":%u,"
         "\"auth\":\"%s\",\"has_wps\":%s,\"has_rsn\":%s,\"rsn_pmf_required\":%s,"
         "\"pmkid_exposed\":%s,"
-        "\"beacon_interval\":%u,\"ie_pattern_hash\":%u,"
+        "\"beacon_interval\":%u,\"ie_pattern_hash\":%u,\"ie_sig_version\":%u,"
         "\"radio_count\":%u,\"same_oui_multiband\":%s,"
         "\"lldp_count\":%u,\"cdp_count\":%u,\"dhcp_count\":%u,"
         "\"ble_match\":%d,\"ble_match_conf\":%u,"
@@ -412,6 +406,7 @@ static void capture_emit_wifi_ap_internal(const ap_score_t *ap, uint16_t scan_in
         ap->rsn_pmf_required ? "true" : "false",
         ap->pmkid_exposed ? "true" : "false",
         ap->beacon_interval, (unsigned)ap->ie_pattern_hash,
+        (unsigned)IE_SIG_VERSION,
         ap->radio_count, ap->same_oui_multiband ? "true" : "false",
         ap->lldp_count, ap->cdp_count, ap->dhcp_count,
         ap->ble_match, ap->ble_match_conf,
@@ -525,7 +520,7 @@ static void capture_emit_wifi_ap_internal(const ap_score_t *ap, uint16_t scan_in
 
     {
         threat_rule_t rules[THREAT_RULES_MAX];
-        int rc = collect_ap_threat_rules(ap, rules);
+        int rc = threat_rules_ap(ap, rules, THREAT_RULES_MAX);
         n = append_threat_rule_ids(line, n, rules, rc);
         if (n < 0) { line_unlock(); return; }
     }
@@ -1094,7 +1089,7 @@ static void capture_emit_ble_device_internal(const ble_device_t *d, uint16_t sca
 
     {
         threat_rule_t rules[THREAT_RULES_MAX];
-        int rc = collect_ble_threat_rules(d, rules);
+        int rc = threat_rules_ble(d, rules, THREAT_RULES_MAX);
         n = append_threat_rule_ids(line, n, rules, rc);
         if (n < 0) { line_unlock(); return; }
     }
@@ -1657,100 +1652,6 @@ void capture_emit_twin_findings(uint16_t scan_index)
     }
 }
 
-static int collect_ap_threat_rules(const ap_score_t *ap, threat_rule_t *out)
-{
-    int n = 0;
-
-    if (ap->eui_flags & EUI_FLAG_KNOWN_MALICIOUS)
-        out[n++] = (threat_rule_t){"known_malicious", "high", "wifi_ap",
-            "Vendor on the known-malicious overlay"};
-    if (ap->open_clone)
-        out[n++] = (threat_rule_t){"open_clone", "high", "wifi_ap",
-            "Open AP cloning a protected SSID"};
-    if (ap->karma_suspect)
-        out[n++] = (threat_rule_t){"karma_signature", "high", "wifi_ap",
-            "AP responds to probe-requests for arbitrary SSIDs"};
-    if (ap->deauth_flood)
-        out[n++] = (threat_rule_t){"deauth_burst", "high", "wifi_ap",
-            "Deauth frame burst observed"};
-    if (ap->pwnagotchi)
-        out[n++] = (threat_rule_t){"pwnagotchi", "high", "wifi_ap",
-            "Pwnagotchi beacon (de:ad:be:ef:de:ad handshake harvester)"};
-    if (ap->eui_flags & EUI_FLAG_INVESTIGATION)
-        out[n++] = (threat_rule_t){"investigation", "high", "wifi_ap",
-            "Identifier flagged for investigation"};
-
-    if (ap->twin_detected)
-        out[n++] = (threat_rule_t){"twin_detected", "medium", "wifi_ap",
-
-            "Possible Evil-Twin pattern. Be cautious"};
-    if (ap->eui_flags & (EUI_FLAG_FCC_COVERED | EUI_FLAG_SURVEILLANCE))
-        out[n++] = (threat_rule_t){"surveillance_vendor", "medium", "wifi_ap",
-            "Vendor on FCC-covered / surveillance list"};
-
-    if (ap->vendor_mismatch)
-        out[n++] = (threat_rule_t){"vendor_mismatch", "low", "wifi_ap",
-            "Second vendor sharing this SSID — verify ownership"};
-
-    if (ap->device_class == EUI_CLASS_SURVEILLANCE_OUI)
-        out[n++] = (threat_rule_t){"surveillance_oui_hint", "low", "wifi_ap",
-            "OUI appears on a surveillance-hardware list (unconfirmed)"};
-    if (ap->has_wps)
-        out[n++] = (threat_rule_t){"wps_active", "low", "wifi_ap",
-            "WPS enabled and reachable"};
-    if (ap->has_rsn && !ap->rsn_pmf_required)
-        out[n++] = (threat_rule_t){"mfp_off", "low", "wifi_ap",
-            "WPA2/3 AP not requiring management-frame protection"};
-    return n;
-}
-
-static int collect_ble_threat_rules(const ble_device_t *d, threat_rule_t *out)
-{
-    int n = 0;
-    uint16_t combined = d->eui_flags | d->bt_company_flags | d->mfg_rule_flags
-                      | d->uuid128_flags | d->name_rule_flags | d->apple_subtype_flags
-                      | d->ms_subtype_flags | d->uuid32_flags | d->fastpair_flags
-                      | d->uuid16_flags;
-    bool attack_uuid = false;
-    for (uint8_t i = 0; i < d->num_uuids16; i++) {
-        uint16_t f = 0; uint8_t c = EUI_CLASS_UNKNOWN;
-        eui_lookup_uuid16(d->uuids16[i], &f, &c);
-        if (c == EUI_CLASS_ATTACK_SIGNAL) attack_uuid = true;
-    }
-    bool investigation = (combined & EUI_FLAG_INVESTIGATION)
-                       || d->uuid128_class == EUI_CLASS_INVESTIGATION
-                       || d->name_rule_class == EUI_CLASS_INVESTIGATION;
-    bool surveillance = (combined & (EUI_FLAG_SURVEILLANCE | EUI_FLAG_FCC_COVERED))
-                       || d->uuid128_class == EUI_CLASS_SURVEILLANCE_CAM;
-    bool find_my_separated = d->is_airtag || d->apple_subtype == APPLE_SUB_FIND_MY_SEP;
-
-    if (combined & EUI_FLAG_KNOWN_MALICIOUS)
-        out[n++] = (threat_rule_t){"known_malicious", "high", "ble_device",
-            "Identifier on the known-malicious overlay"};
-    if (investigation)
-        out[n++] = (threat_rule_t){"investigation", "high", "ble_device",
-            "Identifier flagged for investigation"};
-    if (attack_uuid)
-        out[n++] = (threat_rule_t){"attack_signal", "high", "ble_device",
-            "Advertises a service UUID associated with attack tooling"};
-
-    if (surveillance)
-        out[n++] = (threat_rule_t){"surveillance_vendor", "medium", "ble_device",
-            "Identifier on FCC-covered / surveillance list"};
-
-    if (d->device_class == EUI_CLASS_SURVEILLANCE_OUI)
-        out[n++] = (threat_rule_t){"surveillance_oui_hint", "low", "ble_device",
-            "OUI appears on a surveillance-hardware list (unconfirmed)"};
-
-    if (find_my_separated)
-        out[n++] = (threat_rule_t){"find_my_separated", "low", "tracker",
-            "Tracker broadcasting separated-from-owner subtype"};
-    if (d->mfg_company_id == 0x004C && d->apple_subtype == APPLE_SUB_AIRDROP)
-        out[n++] = (threat_rule_t){"airdrop_discoverable", "low", "ble_device",
-            "Apple AirDrop subtype broadcast"};
-    return n;
-}
-
 static int append_threat_rule_ids(char *line, int n,
                                    const threat_rule_t *r, int count)
 {
@@ -1846,7 +1747,7 @@ void capture_emit_alerts_for_ap(const ap_score_t *ap, uint16_t scan_index)
     char bssid[24];
     append_mac(bssid, sizeof(bssid), ap->bssid);
     threat_rule_t rules[THREAT_RULES_MAX];
-    int count = collect_ap_threat_rules(ap, rules);
+    int count = threat_rules_ap(ap, rules, THREAT_RULES_MAX);
     for (int i = 0; i < count; i++) {
         char extra[224];
         const char *msg = rules[i].message;
@@ -1864,7 +1765,7 @@ void capture_emit_alerts_for_ble(const ble_device_t *d, uint16_t scan_index)
     char addr[24];
     append_mac(addr, sizeof(addr), d->addr);
     threat_rule_t rules[THREAT_RULES_MAX];
-    int count = collect_ble_threat_rules(d, rules);
+    int count = threat_rules_ble(d, rules, THREAT_RULES_MAX);
     for (int i = 0; i < count; i++)
         emit_alert(rules[i].rule_id, rules[i].severity, rules[i].target_kind,
                    addr, rules[i].message, scan_index, NULL);

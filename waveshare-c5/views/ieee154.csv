@@ -1,0 +1,7 @@
+nvs,        data, nvs,      0x9000,   0x6000,
+otadata,    data, ota,      0xf000,   0x2000,
+phy_init,   data, phy,      0x11000,  0x1000,
+nvs_sc,     data, nvs,      0x12000,  0xe000,
+ieee154,    app,  ota_1,    0x600000, 0x180000,
+euidb,      data, 0xFF,     0xb00000, 0x280000,
+storage,    data, fat,      0xd80000, 0x280000,

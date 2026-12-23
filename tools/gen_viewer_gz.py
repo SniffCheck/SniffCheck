@@ -54,8 +54,6 @@ def build(src_path, out_dir):
     cut = src.index(MARKER)
     head, tail = src[:cut], src[cut + len(MARKER):]
 
-    # Z_FULL_FLUSH: byte-aligns and resets the dictionary without setting
-    # BFINAL, so stored blocks can follow it directly.
     co = zlib.compressobj(9, zlib.DEFLATED, -15)
     head_z = co.compress(head) + co.flush(zlib.Z_FULL_FLUSH)
 
@@ -78,19 +76,11 @@ def build(src_path, out_dir):
  * The viewer is embedded as two raw-deflate halves around a runtime data
  * island; see the script header for the stream layout.
  */
-#pragma once
 
-#define VIEWER_GZ_HEAD_RAW_LEN  {len(head)}u
-#define VIEWER_GZ_HEAD_RAW_CRC  0x{zlib.crc32(head):08x}u
-#define VIEWER_GZ_TAIL_RAW_LEN  {len(tail)}u
-#define VIEWER_GZ_TAIL_RAW_CRC  0x{zlib.crc32(tail):08x}u
 
 /* Uncompressed size of the document with an empty island — what /viewer sends. */
-#define VIEWER_GZ_SHELL_RAW_LEN ({len(head)}u + {len(tail)}u)
 
 /* For the build log / space_budget.md. */
-#define VIEWER_GZ_SRC_LEN       {len(src)}u
-#define VIEWER_GZ_EMBEDDED_LEN  ({len(head_z)}u + {len(tail_z)}u)
 """
     with open(meta_p, "w") as f:
         f.write(meta)
@@ -102,9 +92,6 @@ def build(src_path, out_dir):
     return head, tail, head_z, tail_z
 
 
-# ---- self-check ---------------------------------------------------------
-# Runs on every build. If the stream ever stops round-tripping, the build
-# fails here rather than the device serving an undecodable page.
 
 def stored_blocks(data):
     out = b""
@@ -166,8 +153,6 @@ def selfcheck(head, tail, head_z, tail_z):
         (b'{"rec":"' + b'A' * 120 + b'"}\n') * 700,
     ]
     for island in cases:
-        # Byte-for-byte the header viewer_gz_begin() emits, so the self-check
-        # validates the stream the device actually sends.
         body = (b"\x1f\x8b\x08\x00\x00\x00\x00\x00\x02\xff"
                 + head_z + stored_blocks(island) + tail_z)
         crc = crc32_combine(

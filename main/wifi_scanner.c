@@ -1,4 +1,6 @@
 #include "wifi_scanner.h"
+#include "wifi_owner.h"
+#include "esp_attr.h"
 #include "esp_wifi.h"
 #include "esp_check.h"
 #include "esp_event.h"
@@ -21,11 +23,13 @@ static esp_event_handler_instance_t s_scan_done_h;
 
 esp_err_t wifi_scanner_init(void)
 {
+    wifi_owner_init();
     esp_netif_create_default_wifi_sta();
 
     wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
     ESP_RETURN_ON_ERROR(esp_wifi_init(&cfg), TAG, "wifi init");
-    ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "wifi sta mode");
+    ESP_RETURN_ON_ERROR(wifi_owner_set_mode(WIFI_OWNER_SCANNER, WIFI_MODE_STA),
+                        TAG, "wifi sta mode");
     ESP_RETURN_ON_ERROR(esp_wifi_start(), TAG, "wifi start");
 
     ESP_RETURN_ON_ERROR(esp_event_handler_instance_register(
@@ -62,7 +66,8 @@ static esp_err_t prepare_scan(bool two_g_only)
     wifi_mode_t mode;
     ESP_RETURN_ON_ERROR(esp_wifi_get_mode(&mode), TAG, "get mode");
     if (mode != WIFI_MODE_STA) {
-        ESP_RETURN_ON_ERROR(esp_wifi_set_mode(WIFI_MODE_STA), TAG, "set sta mode");
+        ESP_RETURN_ON_ERROR(wifi_owner_set_mode(WIFI_OWNER_SCANNER, WIFI_MODE_STA),
+                            TAG, "set sta mode");
     }
 #if CONFIG_SOC_WIFI_SUPPORT_5G
     wifi_band_mode_t want = two_g_only ? WIFI_BAND_MODE_2G_ONLY : WIFI_BAND_MODE_AUTO;
@@ -70,6 +75,8 @@ static esp_err_t prepare_scan(bool two_g_only)
     ESP_RETURN_ON_ERROR(esp_wifi_get_band_mode(&band_mode), TAG, "get band mode");
     if (band_mode != want) {
         ESP_RETURN_ON_ERROR(esp_wifi_set_band_mode(want), TAG, "set band mode");
+
+        vTaskDelay(pdMS_TO_TICKS(100));
     }
 #else
     (void)two_g_only;
@@ -102,6 +109,7 @@ static volatile wifi_scan_async_state_t s_async_state = WIFI_SCAN_ASYNC_IDLE;
 static bool s_async_2g_only;
 
 #define WIFI_SCAN_POLL_MS  20u
+#define WIFI_SWEEP_LIMIT_MS 30000u
 
 static void scan_done_evt(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -181,7 +189,7 @@ esp_err_t wifi_scan_async_collect(scan_results_t *out)
     }
     uint16_t num = (ap_num < WIFI_SCAN_MAX_APS) ? ap_num : WIFI_SCAN_MAX_APS;
 
-    static wifi_ap_record_t raw[WIFI_SCAN_MAX_APS];
+    static EXT_RAM_BSS_ATTR wifi_ap_record_t raw[WIFI_SCAN_MAX_APS];
     memset(raw, 0, sizeof(raw));
     err = esp_wifi_scan_get_ap_records(&num, raw);
     esp_wifi_clear_ap_list();
@@ -221,8 +229,14 @@ static esp_err_t scan_sweep(scan_results_t *out, const wifi_scan_opts_t *opts)
     while (wifi_scan_async_state() == WIFI_SCAN_ASYNC_RUNNING) {
         vTaskDelay(pdMS_TO_TICKS(WIFI_SCAN_POLL_MS));
         waited += WIFI_SCAN_POLL_MS;
-        if (waited % 10000u == 0) {
-            ESP_LOGW(TAG, "sweep still running after %lu ms", (unsigned long)waited);
+        if (waited >= WIFI_SWEEP_LIMIT_MS) {
+            ESP_LOGW(TAG, "sweep lost its SCAN_DONE after %lu ms: stopping it, keeping results",
+                     (unsigned long)waited);
+            (void)esp_wifi_scan_stop();
+            for (int i = 0; i < 50 && s_async_state == WIFI_SCAN_ASYNC_RUNNING; i++)
+                vTaskDelay(pdMS_TO_TICKS(WIFI_SCAN_POLL_MS));
+            if (s_async_state == WIFI_SCAN_ASYNC_RUNNING) s_async_state = WIFI_SCAN_ASYNC_DONE;
+            break;
         }
     }
     return wifi_scan_async_collect(out);

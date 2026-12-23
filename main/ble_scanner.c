@@ -395,9 +395,37 @@ static void uuid128_swap(uint8_t out[16], const uint8_t in[16])
     for (int i = 0; i < 16; i++) out[i] = in[15 - i];
 }
 
+static uint8_t mesh_bits(const uint8_t *data, uint8_t len)
+{
+    uint8_t bits = 0;
+    for (uint8_t i = 0; i + 1 < len; ) {
+        uint8_t l = data[i];
+        if (l == 0 || i + 1 + l > len) break;
+        uint8_t t = data[i + 1];
+        const uint8_t *v = data + i + 2;
+        uint8_t vl = (uint8_t)(l - 1);
+        if (t == 0x2B) bits |= BLE_MESH_BEACON;
+        else if (t == 0x2A) bits |= BLE_MESH_MESSAGE;
+        else if (t == 0x29) bits |= BLE_MESH_PB_ADV;
+        else if (t == 0x02 || t == 0x03 || t == 0x16) {
+
+            uint8_t n = t == 0x16 ? (vl >= 2 ? 2 : 0) : vl;
+            for (uint8_t k = 0; k + 1 < n; k += 2) {
+                uint16_t u = (uint16_t)(v[k] | (v[k + 1] << 8));
+                if (u == 0x1827) bits |= BLE_MESH_PROV_SVC;
+                if (u == 0x1828) bits |= BLE_MESH_PROXY;
+                if (t == 0x16) break;
+            }
+        }
+        i = (uint8_t)(i + 1 + l);
+    }
+    return bits;
+}
+
 static void apply_adv_fields(ble_device_t *d, const uint8_t *data, uint8_t len)
 {
     if (!len) return;
+    d->mesh |= mesh_bits(data, len);
     struct ble_hs_adv_fields fields;
     if (ble_hs_adv_parse_fields(&fields, data, len) != 0) return;
 
@@ -474,30 +502,25 @@ static void apply_adv_fields(ble_device_t *d, const uint8_t *data, uint8_t len)
         }
     }
 
-    if (!d->fastpair_name && fields.svc_data_uuid16 &&
-        fields.svc_data_uuid16_len >= 5) {
-        uint16_t svc_uuid = (uint16_t)fields.svc_data_uuid16[0]
-                          | ((uint16_t)fields.svc_data_uuid16[1] << 8);
-        if (svc_uuid == 0xFE2C) {
-            uint32_t mid = ((uint32_t)fields.svc_data_uuid16[2] << 16) |
-                           ((uint32_t)fields.svc_data_uuid16[3] <<  8) |
-                            (uint32_t)fields.svc_data_uuid16[4];
-            d->fastpair_model_id = mid;
-            uint16_t f = 0; uint8_t c = 0;
-            d->fastpair_name = eui_lookup_fastpair(mid, &f, &c);
-            d->fastpair_flags = f;
-            d->fastpair_class = c;
-        }
+    if (fields.svc_data_uuid16 && fields.svc_data_uuid16_len >= 2 &&
+        d->svc.kind == SVC_DATA_NONE) {
+        svc_data_decode(fields.svc_data_uuid16, fields.svc_data_uuid16_len, &d->svc);
     }
 
-    if (!d->has_rid && fields.svc_data_uuid16 && fields.svc_data_uuid16_len >= 5) {
-        uint16_t svc_uuid = (uint16_t)fields.svc_data_uuid16[0]
-                          | ((uint16_t)fields.svc_data_uuid16[1] << 8);
-        if (svc_uuid == 0xFFFA &&
-            drone_rid_decode(fields.svc_data_uuid16, fields.svc_data_uuid16_len, &d->drone)) {
-            d->has_rid = true;
-            d->eui_flags |= EUI_FLAG_STANDARDS;
-        }
+    if (!d->fastpair_name && d->svc.kind == SVC_DATA_FAST_PAIR &&
+        d->svc.fp_model_id_valid) {
+        uint16_t f = 0; uint8_t c = 0;
+        d->fastpair_model_id = d->svc.fp_model_id;
+        d->fastpair_name = eui_lookup_fastpair(d->svc.fp_model_id, &f, &c);
+        d->fastpair_flags = f;
+        d->fastpair_class = c;
+    }
+
+    if (!d->has_rid && d->svc.kind == SVC_DATA_DRONE_RID &&
+        fields.svc_data_uuid16 &&
+        drone_rid_decode(fields.svc_data_uuid16, fields.svc_data_uuid16_len, &d->drone)) {
+        d->has_rid = true;
+        d->eui_flags |= EUI_FLAG_STANDARDS;
     }
 }
 
@@ -934,9 +957,19 @@ esp_err_t ble_scan_finish(ble_results_t *out)
             d->rssi = (int8_t)(d->_rssi_sum / (int32_t)d->_rssi_count);
         d->distance_dm = estimate_distance_dm(d->tx_power, d->rssi);
         obs_finalize(d);
+
+        {
+            bool is_random = (d->addr_subtype != BLE_ADDR_SUB_PUBLIC);
+            bool rotates   = (d->addr_subtype == BLE_ADDR_SUB_RPA ||
+                              d->addr_subtype == BLE_ADDR_SUB_NRPA);
+            uint32_t now_ms = (uint32_t)(esp_timer_get_time() / 1000);
+            ble_rotation_observe(d->addr, is_random, rotates, now_ms);
+            ble_rotation_get(d->addr, now_ms, &d->rot);
+        }
+
         score_ble_device(d);
         ESP_LOGI(TAG,
-                 "BLE[%u] name=\"%s\" airtag=%u addr=%02X:%02X:%02X:%02X:%02X:%02X vendor=\"%s\" company=\"%s\" rssi=%d tx=%d dist_dm=%u uuids=%u mfg=0x%04X flags_eui=0x%04X flags_bt=0x%04X ident=%u/%u threat=%u frames=%u(+%ursp) rssi=[%d..%d]sd=%u itvl=%u/%u/%ums jit=%u n=%u",
+                 "BLE[%u] name=\"%s\" airtag=%u addr=%02X:%02X:%02X:%02X:%02X:%02X vendor=\"%s\" company=\"%s\" rssi=%d tx=%d dist_dm=%u uuids=%u mfg=0x%04X flags_eui=0x%04X flags_bt=0x%04X ident=%u/%u threat=%u frames=%u(+%ursp) rssi=[%d..%d]sd=%u itvl=%u/%u/%ums jit=%u n=%u svc=%s/0x%04X%s rot=%d/%umin/%uS",
                  (unsigned)i,
                  d->name[0] ? d->name : "(no local name)",
                  d->is_airtag ? 1u : 0u,
@@ -952,7 +985,11 @@ esp_err_t ble_scan_finish(ble_results_t *out)
                  (int)d->rssi_min, (int)d->rssi_max,
                  (unsigned)d->rssi_sd, (unsigned)d->itvl_min_ms,
                  (unsigned)d->itvl_mean_ms, (unsigned)d->itvl_max_ms,
-                 (unsigned)d->itvl_jitter_ms, (unsigned)d->_itvl_n);
+                 (unsigned)d->itvl_jitter_ms, (unsigned)d->_itvl_n,
+                 svc_data_kind_name(d->svc.kind), (unsigned)d->svc.uuid,
+                 d->svc.pairing_known ? (d->svc.paired ? " PAIRED" : " unpaired") : "",
+                 (int)d->rot.verdict, (unsigned)(d->rot.held_ms / 60000u),
+                 (unsigned)d->rot.sightings);
     }
 
     ESP_LOGI(TAG, "BLE scan complete: %u devices", out->count);

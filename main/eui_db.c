@@ -335,6 +335,11 @@ const char *eui_lookup_uuid16(uint16_t uuid, uint16_t *f, uint8_t *c)
     return resolve_std(bsearch_u16(EUI_KIND_BT_UUID16, uuid), f, c);
 }
 
+const char *eui_lookup_appearance(uint16_t appearance, uint16_t *f, uint8_t *c)
+{
+    return resolve_std(bsearch_u16(EUI_KIND_BT_APPEARANCE, appearance), f, c);
+}
+
 const char *eui_lookup_uuid32(uint32_t uuid, uint16_t *f, uint8_t *c)
 {
     return resolve_std(bsearch_u32(EUI_KIND_BT_UUID32, uuid), f, c);

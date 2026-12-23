@@ -35,7 +35,11 @@
 #include "vetter.h"
 #include "wifi_scanner.h"
 #include <stdarg.h>
+#include "sc_profile.h"
+#include "sc_board.h"
+#if !SC_PANEL_ST7789
 #include "st7735.h"
+#endif
 #include "esp_attr.h"
 #include "esp_check.h"
 #include "esp_lcd_panel_io.h"
@@ -43,6 +47,7 @@
 #include "esp_lcd_panel_ops.h"
 #include "driver/ledc.h"
 #include "esp_heap_caps.h"
+#include "esp_timer.h"
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -50,14 +55,22 @@
 #include <stdio.h>
 #include <string.h>
 
+static void flow_reset(void);
+
+#if SC_PANEL_LARGE
+#define SC_USE_FRAMEBUFFER 1
+#else
+#define SC_USE_FRAMEBUFFER 0
+#endif
+
 #define LCD_CLK_HZ    (20 * 1000 * 1000)
 #define LCD_CMD_BITS  8
 #define LCD_PARAM_BITS 8
 
-#define PIN_CS   10
-#define PIN_DC    3
-#define PIN_RST   1
-#define PIN_BL    0
+#define PIN_CS   SC_PIN_LCD_CS
+#define PIN_DC   SC_PIN_LCD_DC
+#define PIN_RST  SC_PIN_LCD_RST
+#define PIN_BL   SC_PIN_LCD_BL
 
 #define PWM_TIMER   LEDC_TIMER_0
 #define PWM_MODE    LEDC_LOW_SPEED_MODE
@@ -66,10 +79,20 @@
 #define PWM_FREQ_HZ 5000
 #define PWM_DUTY_MAX ((1U << 10) - 1U)
 
-#define BL_ACTIVE_LOW 1
+#define BL_ACTIVE_LOW SC_LCD_BL_ACTIVE_LOW
 
 static const char *TAG = "sc_display";
 static esp_lcd_panel_handle_t s_panel;
+
+#if SC_PANEL_BL_VIA_BOARD
+
+static void backlight_set_percent(uint8_t percent)
+{
+    if (percent > 100) percent = 100;
+    sc_board_backlight_set(percent);
+}
+
+#else
 
 static void backlight_set_percent(uint8_t percent)
 {
@@ -84,6 +107,8 @@ static void backlight_set_percent(uint8_t percent)
     ESP_ERROR_CHECK(ledc_update_duty(PWM_MODE, PWM_CH));
 }
 
+#endif
+
 void display_set_brightness_percent(uint8_t percent)
 {
     backlight_set_percent(percent);
@@ -91,6 +116,10 @@ void display_set_brightness_percent(uint8_t percent)
 
 static void backlight_init(void)
 {
+#if SC_PANEL_BL_VIA_BOARD
+
+    ESP_ERROR_CHECK(sc_board_backlight_init());
+#else
     ledc_timer_config_t timer = {
         .duty_resolution = PWM_BITS,
         .freq_hz         = PWM_FREQ_HZ,
@@ -109,10 +138,15 @@ static void backlight_init(void)
         .intr_type  = LEDC_INTR_DISABLE,
     };
     ESP_ERROR_CHECK(ledc_channel_config(&ch));
+#endif
 
     backlight_set_percent(100);
 }
 
+#if SC_USE_FRAMEBUFFER
+static void fb_start(void);
+static void fb_clear_glass(void);
+#endif
 static bool on_color_done(esp_lcd_panel_io_handle_t io,
                           esp_lcd_panel_io_event_data_t *ed, void *ctx);
 
@@ -140,23 +174,51 @@ esp_err_t display_init(spi_host_device_t host)
 
     esp_lcd_panel_dev_config_t panel_cfg = {
         .reset_gpio_num = PIN_RST,
+
+#if SC_PANEL_RGB_ORDER_RGB
+        .rgb_ele_order  = LCD_RGB_ELEMENT_ORDER_RGB,
+#else
         .rgb_ele_order  = LCD_RGB_ELEMENT_ORDER_BGR,
+#endif
         .bits_per_pixel = 16,
     };
+
+#if SC_PANEL_ST7789
+    ESP_RETURN_ON_ERROR(
+        esp_lcd_new_panel_st7789(io, &panel_cfg, &s_panel),
+        TAG, "panel create failed"
+    );
+#else
     ESP_RETURN_ON_ERROR(
         esp_lcd_new_panel_st7735(io, &panel_cfg, &s_panel),
         TAG, "panel create failed"
     );
+#endif
 
+#if SC_PANEL_RESET_VIA_BOARD
+
+    ESP_RETURN_ON_ERROR(sc_board_panel_reset(), TAG, "panel reset failed");
+#else
     ESP_ERROR_CHECK(esp_lcd_panel_reset(s_panel));
+#endif
     ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel));
-    ESP_ERROR_CHECK(esp_lcd_panel_invert_color(s_panel, true));
-    ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(s_panel, true));
-    ESP_ERROR_CHECK(esp_lcd_panel_mirror(s_panel, true, false));
-    ESP_ERROR_CHECK(esp_lcd_panel_set_gap(s_panel, 1, 26));
+
+    ESP_ERROR_CHECK(esp_lcd_panel_invert_color(s_panel, SC_PANEL_INVERT));
+    ESP_ERROR_CHECK(esp_lcd_panel_swap_xy(s_panel, SC_PANEL_SWAP_XY));
+
+    ESP_ERROR_CHECK(esp_lcd_panel_mirror(s_panel, SC_PANEL_MIRROR_X, SC_PANEL_MIRROR_Y));
+    ESP_ERROR_CHECK(esp_lcd_panel_set_gap(s_panel, SC_PANEL_GAP_X, SC_PANEL_GAP_Y));
     ESP_ERROR_CHECK(esp_lcd_panel_disp_on_off(s_panel, true));
 
-    ESP_LOGI(TAG, "ST7735 ready");
+#if SC_USE_FRAMEBUFFER
+
+    fb_clear_glass();
+    fb_start();
+#endif
+
+    ESP_LOGI(TAG, "%s ready: %dx%d, UI scale %d",
+             SC_PANEL_ST7789 ? "ST7789" : "ST7735",
+             DISPLAY_W, DISPLAY_H, UI_SCALE);
     return ESP_OK;
 }
 
@@ -195,7 +257,7 @@ static bool IRAM_ATTR on_color_done(esp_lcd_panel_io_handle_t io,
     return hp == pdTRUE;
 }
 
-static inline void sc_blit(int x0, int y0, int x1, int y1, const uint16_t *buf)
+static inline void sc_blit_phys(int x0, int y0, int x1, int y1, const uint16_t *buf)
 {
     display_bus_lock();
 
@@ -208,8 +270,790 @@ static inline void sc_blit(int x0, int y0, int x1, int y1, const uint16_t *buf)
     display_bus_unlock();
 }
 
+#if SC_USE_FRAMEBUFFER
+
+static EXT_RAM_BSS_ATTR __attribute__((aligned(64)))
+    uint16_t s_fb[PANEL_W * PANEL_H];
+
+void display_dump_fb(void)
+{
+    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const uint8_t *p = (const uint8_t *)s_fb;
+    size_t n = sizeof(s_fb);
+    char line[81];
+    printf("SHOT %d %d\n", PANEL_W, PANEL_H);
+    size_t i = 0;
+    while (i < n) {
+        int k = 0;
+        for (int g = 0; g < 20 && i < n; g++, i += 3) {
+            uint32_t v = (uint32_t)p[i] << 16 | (i + 1 < n ? (uint32_t)p[i + 1] << 8 : 0) | (i + 2 < n ? p[i + 2] : 0);
+            line[k++] = b64[(v >> 18) & 63];
+            line[k++] = b64[(v >> 12) & 63];
+            line[k++] = i + 1 < n ? b64[(v >> 6) & 63] : '=';
+            line[k++] = i + 2 < n ? b64[v & 63] : '=';
+        }
+        line[k] = 0;
+        printf("%s\n", line);
+    }
+    printf("SHOT END\n");
+    fflush(stdout);
+}
+
+static int      s_dirty_y0 = PANEL_H;
+static int      s_dirty_y1 = -1;
+static int64_t  s_last_draw_us;
+static int64_t  s_last_explicit_us;
+static int64_t  s_dirty_since_us;
+
+#define FLUSH_BAND_ROWS  8
+
+#define FLUSH_TICK_MS    20
+#define FLUSH_SETTLE_MS  30
+
+#define FLUSH_EXPLICIT_HOLDOFF_MS 250
+
+#define FLUSH_MAX_AGE_MS 300
+
+static void fb_mark(int y0, int y1)
+{
+
+    if (s_dirty_y1 < s_dirty_y0) s_dirty_since_us = esp_timer_get_time();
+
+    if (y0 < s_dirty_y0) s_dirty_y0 = y0;
+    if (y1 > s_dirty_y1) s_dirty_y1 = y1;
+    s_last_draw_us = esp_timer_get_time();
+}
+
+static void fb_flush(void)
+{
+    display_bus_lock();
+
+    int y0 = s_dirty_y0, y1 = s_dirty_y1;
+    if (y1 < y0) { display_bus_unlock(); return; }
+
+    s_dirty_y0 = PANEL_H;
+    s_dirty_y1 = -1;
+
+    void (*saved_cb)(void) = s_post_blit_cb;
+    s_post_blit_cb = NULL;
+
+    static DRAM_ATTR __attribute__((aligned(64)))
+        uint16_t bounce[PANEL_W * FLUSH_BAND_ROWS];
+
+    for (int y = y0; y <= y1; y += FLUSH_BAND_ROWS) {
+        int last = y + FLUSH_BAND_ROWS - 1;
+        if (last > y1) last = y1;
+        int rows = last - y + 1;
+
+        memcpy(bounce, s_fb + (size_t)y * PANEL_W,
+               (size_t)rows * PANEL_W * sizeof(uint16_t));
+
+        sc_blit_phys(0, y, PANEL_W, last + 1, bounce);
+    }
+
+    s_post_blit_cb = saved_cb;
+    if (s_post_blit_cb) s_post_blit_cb();
+
+    display_bus_unlock();
+}
+
+static void flush_timer_cb(void *arg)
+{
+    (void)arg;
+    if (s_dirty_y1 < s_dirty_y0) return;
+
+    const int64_t now = esp_timer_get_time();
+
+    if ((now - s_dirty_since_us) < (FLUSH_MAX_AGE_MS * 1000)) {
+
+        if ((now - s_last_explicit_us)
+            < (FLUSH_EXPLICIT_HOLDOFF_MS * 1000)) return;
+
+        if ((now - s_last_draw_us) < (FLUSH_SETTLE_MS * 1000)) return;
+    }
+
+    fb_flush();
+}
+
+void display_flush(void)
+{
+    s_last_explicit_us = esp_timer_get_time();
+    fb_flush();
+}
+
+static void fb_clear_glass(void)
+{
+    memset(s_fb, 0, sizeof(s_fb));
+    fb_mark(0, PANEL_H - 1);
+    fb_flush();
+}
+
+static void fb_start(void)
+{
+    const esp_timer_create_args_t args = {
+        .callback = flush_timer_cb,
+        .name     = "sc_fbflush",
+    };
+    esp_timer_handle_t t;
+    esp_err_t err = esp_timer_create(&args, &t);
+    if (err == ESP_OK) err = esp_timer_start_periodic(t, FLUSH_TICK_MS * 1000);
+
+    if (err == ESP_OK)
+        ESP_LOGI(TAG, "frame buffer: %dx%d, flush every %d ms", PANEL_W, PANEL_H,
+                 FLUSH_TICK_MS);
+    else
+        ESP_LOGE(TAG, "frame-buffer flush timer would not start: %s",
+                 esp_err_to_name(err));
+}
+
+#else
+void display_flush(void) { }
+#endif
+
+#if SC_PANEL_LARGE
+
+static const uint16_t s_theme_light[UIT_COUNT] = {
+
+    [UIT_PAGE]      = 0x0000u,
+    [UIT_BG]        = RGB565BE(0xFF, 0xD9, 0x3B),
+    [UIT_PANEL_ALT] = RGB565BE(0xFF, 0xC2, 0x4A),
+    [UIT_LINE]      = RGB565BE(0x3F, 0x2A, 0x14),
+    [UIT_INK]       = RGB565BE(0x3F, 0x2A, 0x14),
+    [UIT_MUTED]     = RGB565BE(0x7A, 0x5A, 0x34),
+    [UIT_ACCENT]    = RGB565BE(0xFF, 0x8A, 0x1E),
+    [UIT_ACCENT2]   = RGB565BE(0xE0, 0x70, 0x1A),
+    [UIT_SHADOW]    = RGB565BE(0x3F, 0x2A, 0x14),
+    [UIT_DEAD]      = RGB565BE(0xA8, 0x92, 0x6C),
+    [UIT_TITLE]     = RGB565BE(0x3F, 0x2A, 0x14),
+    [UIT_DIVIDER]   = RGB565BE(0x8A, 0x5A, 0x2E),
+    [UIT_WIFI]      = RGB565BE(0x2F, 0x7F, 0xD6),
+    [UIT_BLE]       = RGB565BE(0x7A, 0x52, 0xD6),
+    [UIT_TRACK]     = RGB565BE(0xE5, 0x70, 0x1A),
+    [UIT_DRONE]     = RGB565BE(0xD6, 0x48, 0x9A),
+    [UIT_SAFE]      = RGB565BE(0x2F, 0xA8, 0x5A),
+    [UIT_OK]        = RGB565BE(0xE0, 0xA5, 0x00),
+    [UIT_CAUTION]   = RGB565BE(0xE5, 0x70, 0x1A),
+    [UIT_AVOID]     = RGB565BE(0xD6, 0x38, 0x38),
+    [UIT_ONACC]     = RGB565BE(0x3F, 0x2A, 0x14),
+    [UIT_NUM]       = RGB565BE(0x2F, 0x7F, 0xD6),
+};
+
+static const uint16_t s_theme_dark[UIT_COUNT] = {
+
+    [UIT_PAGE]      = 0x0000u,
+    [UIT_BG]        = RGB565BE(0x4A, 0x36, 0x20),
+    [UIT_PANEL_ALT] = RGB565BE(0x3A, 0x2A, 0x18),
+    [UIT_LINE]      = RGB565BE(0xC8, 0xA2, 0x5A),
+    [UIT_INK]       = RGB565BE(0xF3, 0xE4, 0xBF),
+    [UIT_MUTED]     = RGB565BE(0xC9, 0xAC, 0x7E),
+    [UIT_ACCENT]    = RGB565BE(0xFF, 0xCF, 0x4A),
+    [UIT_ACCENT2]   = RGB565BE(0xFF, 0xB1, 0x4A),
+    [UIT_SHADOW]    = RGB565BE(0x10, 0x0A, 0x04),
+    [UIT_DEAD]      = RGB565BE(0x8A, 0x74, 0x54),
+    [UIT_TITLE]     = RGB565BE(0xF3, 0xE4, 0xBF),
+    [UIT_DIVIDER]   = RGB565BE(0x8A, 0x6E, 0x3E),
+    [UIT_WIFI]      = RGB565BE(0x6D, 0xB3, 0xF2),
+    [UIT_BLE]       = RGB565BE(0xB7, 0x9C, 0xF0),
+    [UIT_TRACK]     = RGB565BE(0xFF, 0xAB, 0x5E),
+    [UIT_DRONE]     = RGB565BE(0xF0, 0x7A, 0xC0),
+    [UIT_SAFE]      = RGB565BE(0x5E, 0xC9, 0x8A),
+    [UIT_OK]        = RGB565BE(0xFF, 0xC9, 0x4A),
+    [UIT_CAUTION]   = RGB565BE(0xFF, 0x9F, 0x5E),
+    [UIT_AVOID]     = RGB565BE(0xFF, 0x6B, 0x6B),
+
+    [UIT_ONACC]     = RGB565BE(0x3F, 0x2A, 0x14),
+    [UIT_NUM]       = RGB565BE(0x6D, 0xB3, 0xF2),
+};
+
+static const uint16_t *const s_themes[UI_THEME_MODES] = {
+    [UI_THEME_LIGHT] = s_theme_light,
+    [UI_THEME_DARK]  = s_theme_dark,
+};
+
+#else
+
+static const uint16_t s_theme_light[UIT_COUNT] = {
+    [UIT_PAGE]      = SC_RGB565_NEARBLACK,
+    [UIT_BG]        = SC_RGB565_NEARBLACK,
+    [UIT_PANEL_ALT] = SC_RGB565_NEARBLACK,
+    [UIT_LINE]      = RGB565BE(0x00, 0x7A, 0x00),
+    [UIT_INK]       = 0xFFFFu,
+    [UIT_MUTED]     = RGB565BE(120, 120, 120),
+    [UIT_ACCENT]    = RGB565BE(0x00, 0xFF, 0x00),
+    [UIT_ACCENT2]   = RGB565BE(0x00, 0xFF, 0x00),
+    [UIT_SHADOW]    = 0x0000u,
+    [UIT_DEAD]      = RGB565BE(90, 90, 90),
+    [UIT_TITLE]     = RGB565BE(0x00, 0xFF, 0x00),
+    [UIT_DIVIDER]   = RGB565BE(0x00, 0x7A, 0x00),
+    [UIT_WIFI]      = RGB565BE(0x40, 0xC4, 0xF6),
+    [UIT_BLE]       = RGB565BE(0x8B, 0x00, 0x8B),
+    [UIT_TRACK]     = RGB565BE(0xFF, 0x6D, 0x00),
+    [UIT_DRONE]     = RGB565BE(0x8B, 0x00, 0x8B),
+    [UIT_SAFE]      = RGB565BE(0x00, 0xC8, 0x53),
+    [UIT_OK]        = RGB565BE(0xFF, 0xD6, 0x00),
+    [UIT_CAUTION]   = RGB565BE(0xFF, 0x6D, 0x00),
+    [UIT_AVOID]     = RGB565BE(0xD5, 0x00, 0x00),
+    [UIT_ONACC]     = 0x0000u,
+
+    [UIT_NUM]       = RGB565BE(0x40, 0xC4, 0xF6),
+};
+
+static const uint16_t *const s_themes[1] = { s_theme_light };
+
+#endif
+
+const uint16_t *g_ui_theme = s_theme_light;
+static ui_theme_mode_t s_theme_mode = UI_THEME_LIGHT;
+
+void display_theme_set(ui_theme_mode_t mode)
+{
+    if ((int)mode < 0 || (int)mode >= UI_THEME_COUNT) mode = UI_THEME_LIGHT;
+    s_theme_mode = mode;
+    g_ui_theme   = s_themes[mode];
+}
+
+ui_theme_mode_t display_theme_get(void) { return s_theme_mode; }
+
+const char *display_theme_name(ui_theme_mode_t mode)
+{
+    return (mode == UI_THEME_DARK) ? "Dark" : "Light";
+}
+
+int display_fit_cols(char *buf, size_t buflen, int cols)
+{
+    if (!buf || cols < 1) return 0;
+    size_t n = strnlen(buf, buflen);
+    if ((int)n <= cols) return (int)n;
+
+    if (cols <= 3) { buf[cols] = '\0'; return cols; }
+    buf[cols - 3] = '.';
+    buf[cols - 2] = '.';
+    buf[cols - 1] = '.';
+    buf[cols]     = '\0';
+    return cols;
+}
+
+static int wrap_take(const char **p, int cols, char *line, size_t linesz)
+{
+    const char *s = *p;
+
+    while (*s == ' ') s++;
+    if (!*s) { *p = s; return 0; }
+
+    if (*s == '\n') { *p = s + 1; line[0] = '\0'; return 0; }
+
+    int remaining = 0;
+    while (s[remaining] && s[remaining] != '\n') remaining++;
+
+    int n = (remaining < cols) ? remaining : cols;
+
+    if (n < remaining) {
+        int bp = n;
+        while (bp > 0 && s[bp] != ' ') bp--;
+        if (bp > cols / 3) n = bp;
+    }
+
+    if ((size_t)n > linesz - 1) n = (int)linesz - 1;
+    memcpy(line, s, (size_t)n);
+    line[n] = '\0';
+
+    s += n;
+    if (*s == '\n') s++;
+    *p = s;
+    return n;
+}
+
+int display_wrap_count(const char *text, int cols)
+{
+    if (!text || cols < 1) return 0;
+
+    char line[40];
+    if (cols > (int)sizeof(line) - 1) cols = (int)sizeof(line) - 1;
+
+    const char *p = text;
+    int rows = 0;
+    while (*p) {
+        wrap_take(&p, cols, line, sizeof(line));
+        rows++;
+    }
+    return rows ? rows : 1;
+}
+
+int display_draw_wrapped_from(int x, int y, const char *text,
+                              uint16_t fg, uint16_t bg,
+                              int cols, int first, int max_rows, int line_h)
+{
+    if (!text || cols < 1 || max_rows < 1) return y;
+
+    char line[40];
+    if (cols > (int)sizeof(line) - 1) cols = (int)sizeof(line) - 1;
+
+    const char *p = text;
+    int row = 0, drawn = 0;
+
+    while (*p && drawn < max_rows) {
+        wrap_take(&p, cols, line, sizeof(line));
+        if (row++ < first) continue;
+
+        display_draw_string(x, y, line, fg, bg, 1);
+        y += line_h;
+        drawn++;
+    }
+    return y;
+}
+
+int display_draw_wrapped(int x, int y, const char *text,
+                         uint16_t fg, uint16_t bg,
+                         int cols, int max_rows, int line_h)
+{
+    if (!text || cols < 1 || max_rows < 1) return y;
+
+    char line[40];
+    if (cols > (int)sizeof(line) - 1) cols = (int)sizeof(line) - 1;
+
+    const char *p = text;
+    for (int row = 0; row < max_rows && *p; row++) {
+        wrap_take(&p, cols, line, sizeof(line));
+
+        if (row == max_rows - 1 && *p)
+            display_fit_cols(line, sizeof(line), cols);
+
+        display_draw_string(x, y, line, fg, bg, 1);
+        y += line_h;
+    }
+    return y;
+}
+
+void display_page_begin(void)
+{
+    flow_reset();
+#if SC_PANEL_LARGE
+
+    display_clear(UI_THEME_PAGE);
+
+    display_fill_rect(CARD_X, CARD_Y, CARD_W, CARD_H, UI_THEME_LINE);
+    display_fill_rect(CARD_X + 1, CARD_Y + 1, CARD_W - 2, CARD_H - 2,
+                      UI_THEME_BG);
+#else
+    display_clear(UI_THEME_BG);
+#endif
+}
+
+void display_page_begin_bare(void)
+{
+    display_clear(UI_THEME_PAGE);
+}
+
+void display_draw_title(const char *title, const char *badge)
+{
+#if SC_PANEL_LARGE
+    const int x = CARD_X + 1;
+    const int w = CARD_W - 2;
+
+    display_fill_rect(x, TITLE_Y, w, TITLE_H, UI_THEME_PANEL_ALT);
+    display_fill_rect(x, TITLE_Y + TITLE_H - 1, w, 1, UI_THEME_LINE);
+
+    int right = x + w - 2;
+    if (badge && badge[0]) {
+        int bw = (int)strlen(badge) * 6;
+        display_draw_string(right - bw, TITLE_Y + 4, badge,
+                            UI_THEME_CAUTION, UI_THEME_PANEL_ALT, 1);
+        right -= bw + 4;
+    }
+
+    if (title && title[0]) {
+        char fitted[32];
+        strlcpy(fitted, title, sizeof(fitted));
+        display_fit_cols(fitted, sizeof(fitted), (right - (x + 3)) / 6);
+        display_draw_string(x + 3, TITLE_Y + 4, fitted,
+                            UI_THEME_INK, UI_THEME_PANEL_ALT, 1);
+    }
+#else
+
+    display_fill_rect(0, 0, DISPLAY_W, 18, UI_THEME_BG);
+    if (title && title[0])
+        display_draw_string(4, 5, title, UI_THEME_TITLE, UI_THEME_BG, 1);
+    if (badge && badge[0]) {
+        int bw = (int)strlen(badge) * 6;
+        display_draw_string(DISPLAY_W - bw - 2, 5, badge,
+                            UI_THEME_CAUTION, UI_THEME_BG, 1);
+    }
+    display_fill_rect(0, 18, DISPLAY_W, 1, UI_THEME_DIVIDER);
+#endif
+}
+
+void display_draw_scrollbar(int first_visible, int visible, int total)
+{
+    if (total <= visible || visible < 1) return;
+
+    const int x = SBAR_X;
+    display_fill_rect(x, UI_WIN_Y, SBAR_W, UI_WIN_H, UI_THEME_PANEL_ALT);
+    display_fill_rect(x, UI_WIN_Y, 1, UI_WIN_H, UI_THEME_DIVIDER);
+
+    int h = (UI_WIN_H * visible) / total;
+    if (h < 10) h = 10;
+    int span = total - visible;
+    int y = UI_WIN_Y + (span > 0 ? (UI_WIN_H - h) * first_visible / span : 0);
+
+    display_fill_rect(x + 2, y, SBAR_W - 4, h, UI_THEME_ACCENT);
+    display_fill_rect(x + 2, y, SBAR_W - 4, 1, UI_THEME_LINE);
+    display_fill_rect(x + 2, y + h - 1, SBAR_W - 4, 1, UI_THEME_LINE);
+}
+
+void display_draw_row_v(int y, const char *label, const char *value,
+                        sc_icon_id_t icon, uint16_t colour, uint16_t vcolour,
+                        bool focus)
+{
+    const int x = UI_WIN_X;
+    const int w = UI_WIN_W - 1;
+
+    uint16_t bg = UI_THEME_BG;
+    if (focus) {
+
+        bg      = UI_THEME_ACCENT;
+        colour  = UI_THEME_ONACC;
+        vcolour = UI_THEME_ONACC;
+        display_fill_rect(x, y, w, UI_ROW_H - 1, bg);
+    }
+
+    int text_x = x + 2;
+    if (icon < SC_ICON_COUNT) {
+        display_draw_icon(x + 1, y + (UI_ROW_H - UI_ICON_W) / 2, icon, colour);
+        text_x += UI_ICON_W + 2;
+    }
+
+    int right = x + w;
+    if (value && value[0]) {
+        char v[16];
+        strlcpy(v, value, sizeof(v));
+        display_fit_cols(v, sizeof(v), 8);
+        int vw = (int)strlen(v) * 6;
+        display_draw_string(right - vw - 1, y + 3, v, vcolour, bg, 1);
+        right -= vw + 3;
+    }
+
+    if (label && label[0]) {
+        char l[40];
+        strlcpy(l, label, sizeof(l));
+        display_fit_cols(l, sizeof(l), (right - text_x) / 6);
+        display_draw_string(text_x, y + 3, l, colour, bg, 1);
+    }
+
+    display_fill_rect(x, y + UI_ROW_H - 1, w, 1, UI_THEME_DIVIDER);
+}
+
+void display_draw_row(int y, const char *label, const char *value,
+                      sc_icon_id_t icon, uint16_t colour, bool focus)
+{
+    display_draw_row_v(y, label, value, icon, colour, colour, focus);
+}
+
+#if SC_USE_FRAMEBUFFER
+
+static inline void be565_split(uint16_t v, uint8_t *r, uint8_t *g, uint8_t *b)
+{
+    uint16_t c = (uint16_t)((v >> 8) | (v << 8));
+    *r = (uint8_t)((c >> 11) & 0x1F);
+    *g = (uint8_t)((c >> 5)  & 0x3F);
+    *b = (uint8_t)( c        & 0x1F);
+}
+
+static inline uint16_t be565_join(uint8_t r, uint8_t g, uint8_t b)
+{
+    uint16_t c = (uint16_t)(((uint16_t)r << 11) | ((uint16_t)g << 5) | b);
+    return (uint16_t)((c >> 8) | (c << 8));
+}
+
+void display_draw_icon(int x, int y, sc_icon_id_t id, uint16_t fg)
+{
+    const uint8_t *mask = sc_icon(id);
+    if (!mask) return;
+
+    const int px = UI_PX(x);
+    const int py = UI_PX(y);
+
+    uint8_t fr, fgc, fb;
+    be565_split(fg, &fr, &fgc, &fb);
+
+    for (int r = 0; r < SC_ICON_SIZE; r++) {
+        const int yy = py + r;
+        if (yy < 0 || yy >= PANEL_H) continue;
+
+        uint16_t      *dst = s_fb + (size_t)yy * PANEL_W;
+        const uint8_t *src = mask + (size_t)r * SC_ICON_SIZE;
+
+        for (int c = 0; c < SC_ICON_SIZE; c++) {
+            const int xx = px + c;
+            if (xx < 0 || xx >= PANEL_W) continue;
+
+            const uint8_t a = src[c];
+            if (a == 0)   continue;
+            if (a == 255) { dst[xx] = fg; continue; }
+
+            uint8_t br, bg, bb;
+            be565_split(dst[xx], &br, &bg, &bb);
+            dst[xx] = be565_join(
+                (uint8_t)(br + (((int)fr  - br) * a) / 255),
+                (uint8_t)(bg + (((int)fgc - bg) * a) / 255),
+                (uint8_t)(bb + (((int)fb  - bb) * a) / 255));
+        }
+    }
+
+    fb_mark(py, py + SC_ICON_SIZE - 1);
+}
+
+#else
+void display_draw_icon(int x, int y, sc_icon_id_t id, uint16_t fg)
+{
+    (void)x; (void)y; (void)id; (void)fg;
+}
+#endif
+
+#if SC_USE_FRAMEBUFFER
+
+static const uint8_t s_font5x7[95][5];
+
+void display_draw_string_fine(int px, int py, const char *str,
+                              uint16_t fg, uint16_t bg, bool opaque)
+{
+    if (!str) return;
+
+    for (; *str; str++) {
+        if (px + UI_FINE_CHAR_W > PANEL_W) break;
+
+        unsigned char c = (unsigned char)*str;
+        if (c < 0x20 || c > 0x7E) c = '?';
+        const uint8_t *glyph = s_font5x7[c - 0x20];
+
+        for (int col = 0; col < 6; col++) {
+
+            const uint8_t column = (col < 5) ? glyph[col] : 0;
+
+            for (int row = 0; row < 8; row++) {
+                const bool on = (row < 7) && (column & (1 << row));
+                if (!on && !opaque) continue;
+
+                const int ya = py + row * UI_FINE_NUM / UI_FINE_DEN;
+                const int yb = py + (row + 1) * UI_FINE_NUM / UI_FINE_DEN;
+                const int xa = px + col * UI_FINE_NUM / UI_FINE_DEN;
+                const int xb = px + (col + 1) * UI_FINE_NUM / UI_FINE_DEN;
+                for (int yy = ya; yy < yb; yy++) {
+                    if (yy < 0 || yy >= PANEL_H) continue;
+                    uint16_t *dst = s_fb + (size_t)yy * PANEL_W;
+                    for (int xx = xa; xx < xb; xx++) {
+                        if (xx < 0 || xx >= PANEL_W) continue;
+                        dst[xx] = on ? fg : bg;
+                    }
+                }
+            }
+        }
+        px += UI_FINE_CHAR_W;
+    }
+
+    fb_mark(py, py + UI_FINE_ROW_H - 1);
+}
+
+#else
+void display_draw_string_fine(int px, int py, const char *str,
+                              uint16_t fg, uint16_t bg, bool opaque)
+{
+
+    (void)opaque;
+    display_draw_string(px, py, str, fg, bg, 1);
+}
+#endif
+
+static bool s_card_overflow;
+
+static uint8_t s_card_dropped;
+
+bool display_card_overflowed(void) { return s_card_overflow; }
+
+void display_card_overflow_note(void)
+{
+    if (!s_card_dropped) return;
+
+    char b[32];
+    snprintf(b, sizeof(b), "+%u more not shown", (unsigned)s_card_dropped + 1u);
+    if (UI_FINE_COLS < (int)sizeof(b) - 1)
+        b[UI_FINE_COLS] = '\0';
+    display_draw_string_fine(UI_PX(UI_WIN_X),
+                             UI_CARD_BOTTOM - UI_FINE_ROW_H,
+                             b, UI_THEME_CAUTION, UI_THEME_BG, false);
+}
+
+uint16_t display_pii_colour(ssid_category_t cat)
+{
+    switch (cat) {
+    case SSID_CAT_PII:       return UI_THEME_AVOID;
+    case SSID_CAT_CORPORATE: return UI_THEME_CAUTION;
+    case SSID_CAT_HOTEL:
+    case SSID_CAT_AIRPORT:   return UI_THEME_CAUTION;
+    case SSID_CAT_ISP:       return UI_THEME_INK;
+    case SSID_CAT_GENERIC:   return UI_THEME_INK;
+
+    default:                 return UI_THEME_INK;
+    }
+}
+
+void display_draw_empty(const char *msg, uint16_t colour)
+{
+
+    display_draw_wrapped(UI_WIN_X, UI_WIN_Y + 2, msg ? msg : "",
+                         colour, UI_THEME_BG,
+                         UI_COLS_FROM(UI_WIN_X), 3, 9);
+}
+
+int display_draw_card_line(int py, const char *text, uint16_t colour)
+{
+    if (!text || !text[0]) return py;
+    if (py + UI_FINE_ROW_H > UI_CARD_BOTTOM) { s_card_overflow = true; s_card_dropped++; return py; }
+
+    const int x_px = UI_PX(UI_WIN_X);
+    int cols = UI_FINE_COLS_FROM_PX(x_px);
+    char line[UI_FINE_COLS + 1];
+    if (cols > (int)sizeof(line) - 1) cols = (int)sizeof(line) - 1;
+    if (cols < 1) return py + UI_FINE_ROW_H;
+
+    const char *p = text;
+    while (*p && py + UI_FINE_ROW_H <= UI_CARD_BOTTOM) {
+        wrap_take(&p, cols, line, sizeof(line));
+        display_draw_string_fine(x_px, py, line, colour, UI_THEME_BG, false);
+        py += UI_FINE_ROW_H;
+    }
+    if (*p) s_card_overflow = true;
+    return py;
+}
+
+int display_draw_card_row(int py, const char *label, const char *value,
+                          uint16_t lcolour, uint16_t vcolour)
+{
+
+    if (py + UI_FINE_ROW_H > UI_CARD_BOTTOM) { s_card_overflow = true; s_card_dropped++; return py; }
+
+    const int label_px = UI_PX(UI_WIN_X);
+
+    const bool has_label = (label && label[0]);
+    const int side_by_side_px = label_px + UI_CARD_LABEL_COLS * UI_FINE_CHAR_W;
+    const bool stacked = UI_FINE_COLS_FROM_PX(side_by_side_px) < 10;
+    const int value_px   = (!has_label || stacked) ? label_px : side_by_side_px;
+    const int value_cols = UI_FINE_COLS_FROM_PX(value_px);
+
+    if (has_label) {
+        char l[UI_FINE_COLS + 1];
+        strlcpy(l, label, sizeof(l));
+        int lcols = stacked ? UI_FINE_COLS_FROM_PX(label_px) : UI_CARD_LABEL_COLS;
+        if (lcols > (int)sizeof(l) - 1) lcols = (int)sizeof(l) - 1;
+        if (lcols > 0 && (int)strlen(l) > lcols) l[lcols] = '\0';
+        display_draw_string_fine(label_px, py, l, lcolour, UI_THEME_BG, false);
+        if (stacked) {
+            py += UI_FINE_ROW_H;
+            if (py + UI_FINE_ROW_H > UI_CARD_BOTTOM) {
+                s_card_overflow = true;
+                s_card_dropped++;
+                return py;
+            }
+        }
+    }
+
+    if (!value || !value[0]) return py + UI_FINE_ROW_H;
+
+    char line[UI_FINE_COLS + 1];
+    int cols = value_cols;
+    if (cols > (int)sizeof(line) - 1) cols = (int)sizeof(line) - 1;
+    if (cols < 1) return py + UI_FINE_ROW_H;
+
+    const char *p = value;
+    int drawn = 0;
+    while (*p && py + UI_FINE_ROW_H <= UI_CARD_BOTTOM) {
+        wrap_take(&p, cols, line, sizeof(line));
+        display_draw_string_fine(value_px, py, line, vcolour, UI_THEME_BG, false);
+        py += UI_FINE_ROW_H;
+        drawn++;
+    }
+    if (*p) s_card_overflow = true;
+    return drawn ? py : py + UI_FINE_ROW_H;
+}
+
+static inline void sc_blit(int x0, int y0, int x1, int y1, const uint16_t *buf)
+{
+#if !SC_USE_FRAMEBUFFER
+    sc_blit_phys(x0, y0, x1, y1, buf);
+#else
+    const int lw = x1 - x0;
+    const int lh = y1 - y0;
+    if (lw <= 0 || lh <= 0) return;
+
+    const int pxl = UI_PX(x0) < 0 ? 0 : UI_PX(x0);
+    int pxr = UI_PX(x1);
+    if (pxr > PANEL_W) pxr = PANEL_W;
+    for (int r = 0; r < lh; r++) {
+        const uint16_t *src = buf + (size_t)r * lw;
+        const int pya = UI_PX(y0 + r), pyb = UI_PX(y0 + r + 1);
+        if (pyb <= 0 || pya >= PANEL_H || pya == pyb) continue;
+        const int ya = pya < 0 ? 0 : pya;
+        uint16_t *dst = s_fb + (size_t)ya * PANEL_W;
+
+        for (int c = 0; c < lw; c++) {
+            int xa = UI_PX(x0 + c), xb = UI_PX(x0 + c + 1);
+            if (xa < 0) xa = 0;
+            if (xb > PANEL_W) xb = PANEL_W;
+            const uint16_t v = src[c];
+            for (int xx = xa; xx < xb; xx++) dst[xx] = v;
+        }
+
+        for (int yy = ya + 1; yy < pyb && yy < PANEL_H; yy++)
+            if (pxr > pxl)
+                memcpy(s_fb + (size_t)yy * PANEL_W + pxl, dst + pxl,
+                       (size_t)(pxr - pxl) * sizeof(uint16_t));
+    }
+
+    int py0 = UI_PX(y0);
+    int py1 = UI_PX(y1) - 1;
+    if (py0 < 0) py0 = 0;
+    if (py1 >= PANEL_H) py1 = PANEL_H - 1;
+    fb_mark(py0, py1);
+#endif
+}
+
 #define FILL_CHUNK_ROWS 4
+
+#if SC_PANEL_PORTRAIT
+#define FLOW_MAX 8
+static struct { int from, add; } s_flow[FLOW_MAX];
+static int s_flow_n;
+static void flow_reset(void) { s_flow_n = 0; }
+static int flow_y(int y)
+{
+    if (y >= ABAR_Y) return y;
+    int out = y;
+    for (int i = 0; i < s_flow_n; i++) if (y > s_flow[i].from) out += s_flow[i].add;
+    return out;
+}
+static void flow_add(int from, int add)
+{
+    if (s_flow_n < FLOW_MAX) { s_flow[s_flow_n].from = from; s_flow[s_flow_n].add = add; s_flow_n++; }
+}
+#else
+static void flow_reset(void) {}
+static inline int flow_y(int y) { return y; }
+#endif
+
+static void fill_raw(int x, int y, int w, int h, uint16_t color_be);
+
 void display_fill_rect(int x, int y, int w, int h, uint16_t color_be)
+{
+#if SC_PANEL_PORTRAIT
+    if (s_flow_n) {
+        int ny = flow_y(y);
+        if (ny != y && y < ABAR_Y && ny + h > ABAR_Y) h = ABAR_Y - ny;
+        y = ny;
+    }
+#endif
+    fill_raw(x, y, w, h, color_be);
+}
+
+static void fill_raw(int x, int y, int w, int h, uint16_t color_be)
 {
     static EXT_RAM_BSS_ATTR __attribute__((aligned(64)))
         uint16_t buf[DISPLAY_W * FILL_CHUNK_ROWS];
@@ -225,6 +1069,7 @@ void display_fill_rect(int x, int y, int w, int h, uint16_t color_be)
 
 void display_clear(uint16_t color_be)
 {
+    flow_reset();
     display_fill_rect(0, 0, DISPLAY_W, DISPLAY_H, color_be);
 }
 
@@ -318,8 +1163,9 @@ void display_blit_verdict_scaled(int y, uint8_t verdict, int scale)
         default:             px = sniffcheck_safe;    mask = sniffcheck_safe_mask;    break;
     }
     if (scale < 1) scale = 1;
-    int x = (DISPLAY_W - SNIFFCHECK_SAFE_W * scale) / 2;
-    if (x < 0) x = 0;
+
+    int x = UI_WIN_X + (UI_WIN_W - SNIFFCHECK_SAFE_W * scale) / 2;
+    if (x < UI_WIN_X) x = UI_WIN_X;
     display_draw_image_masked_scaled(x, y, SNIFFCHECK_SAFE_W, SNIFFCHECK_SAFE_H,
                                      px, mask, scale);
 }
@@ -338,8 +1184,9 @@ void display_blit_verdict_lg(int y, uint8_t verdict)
         case VERDICT_RED:    px = sniffcheck_avoid_lg;   mask = sniffcheck_avoid_lg_mask;   break;
         default:             px = sniffcheck_safe_lg;    mask = sniffcheck_safe_lg_mask;    break;
     }
-    int x = (DISPLAY_W - SNIFFCHECK_SAFE_LG_W) / 2;
-    if (x < 0) x = 0;
+
+    int x = UI_WIN_X + (UI_WIN_W - SNIFFCHECK_SAFE_LG_W) / 2;
+    if (x < UI_WIN_X) x = UI_WIN_X;
     display_draw_image_masked(x, y, SNIFFCHECK_SAFE_LG_W, SNIFFCHECK_SAFE_LG_H,
                               px, mask);
 }
@@ -446,6 +1293,7 @@ void display_draw_string(int x, int y, const char *str,
                          uint16_t fg, uint16_t bg, uint8_t scale)
 {
     if (!str || scale < 1) return;
+    y = flow_y(y);
     const int char_w = 5 * scale;
     const int char_h = 7 * scale;
     const int gap    = scale;
@@ -463,7 +1311,7 @@ void display_draw_string(int x, int y, const char *str,
             for (int row = 0; row < 7; row++) {
                 uint16_t color = (column & (1 << row)) ? fg : bg;
                 if (color != bg || fg != bg) {
-                    display_fill_rect(x + col * scale,
+                    fill_raw(x + col * scale,
                                       y + row * scale,
                                       scale, scale, color);
                 }
@@ -471,25 +1319,37 @@ void display_draw_string(int x, int y, const char *str,
         }
 
         if (fg != bg && x + char_w + gap <= DISPLAY_W)
-            display_fill_rect(x + char_w, y, gap, char_h, bg);
+            fill_raw(x + char_w, y, gap, char_h, bg);
 
         x += char_w + gap;
     }
 }
 
-#define ADV_FG   COLOR_WHITE
+#if SC_PANEL_LARGE
+#define ADV_FG   UI_THEME_INK
+#define ADV_BG   UI_THEME_BG
+
+#define LILY_BOOT_BG   UI_THEME_PAGE
+#define LILY_BOOT_TEXT rgb565be(0x00, 0xFF, 0x00)
+
+#define SCAN_FG        rgb565be(0x40, 0xC4, 0xF6)
+#else
+#define ADV_FG   UI_THEME_INK
 #define ADV_BG   COLOR_NEARBLACK
 
 #define LILY_BOOT_BG   COLOR_NEARBLACK
 #define LILY_BOOT_TEXT rgb565be(0x00, 0xFF, 0x00)
 
+#define SCAN_FG        rgb565be(0x40, 0xC4, 0xF6)
+#endif
+
 static uint16_t verdict_band_color(uint8_t verdict)
 {
     switch (verdict) {
-    case 0:  return COLOR_SAFE;
-    case 1:  return COLOR_OK;
-    case 2:  return COLOR_CAUTION;
-    default: return COLOR_DANGER;
+    case 0:  return UI_THEME_SAFE;
+    case 1:  return UI_THEME_OK;
+    case 2:  return UI_THEME_CAUTION;
+    default: return UI_THEME_AVOID;
     }
 }
 
@@ -509,12 +1369,61 @@ static char conf_mark(uint8_t count)
     return 0;
 }
 
+void display_draw_centered_flow(int x, int w, int y, const char *str,
+                                uint16_t fg, uint16_t bg);
+
 static void draw_centered(int x, int w, int y, const char *str,
                           uint16_t fg, uint16_t bg)
 {
+#if SC_PANEL_PORTRAIT
+    display_draw_centered_flow(x, w, y, str, fg, bg);
+    return;
+#endif
     int len    = (int)strlen(str);
     int str_px = len * 6;
     int cx     = x + (w - str_px) / 2;
+    if (cx < x) cx = x;
+    display_draw_string(cx, y, str, fg, bg, 1);
+}
+
+void display_draw_centered_flow(int x, int w, int y, const char *str,
+                                uint16_t fg, uint16_t bg)
+{
+    if (!str) return;
+    int cols = w / 6;
+    if (cols < 1) cols = 1;
+    int len = (int)strlen(str);
+#if SC_PANEL_PORTRAIT
+    if (len > cols) {
+        int yy = flow_y(y), lines = 0;
+        const char *p = str;
+        while (*p && lines < 3) {
+            int n = (int)strlen(p);
+            int cut = n;
+            if (n > cols) {
+                cut = cols;
+                while (cut > 0 && p[cut] != ' ') cut--;
+                if (cut == 0) cut = cols;
+            }
+            if (lines == 2 && n > cut) cut = n > cols ? cols : n;
+            char ln[48];
+            int m = cut < (int)sizeof(ln) - 1 ? cut : (int)sizeof(ln) - 1;
+            memcpy(ln, p, (size_t)m); ln[m] = 0;
+            int cx = x + (w - m * 6) / 2;
+            if (cx < x) cx = x;
+
+            int save = s_flow_n; s_flow_n = 0;
+            display_draw_string(cx, yy + lines * 9, ln, fg, bg, 1);
+            s_flow_n = save;
+            lines++;
+            p += cut;
+            while (*p == ' ') p++;
+        }
+        if (lines > 1) flow_add(y, (lines - 1) * 9);
+        return;
+    }
+#endif
+    int cx = x + (w - len * 6) / 2;
     if (cx < x) cx = x;
     display_draw_string(cx, y, str, fg, bg, 1);
 }
@@ -579,13 +1488,19 @@ static void draw_heart(int x, int y, uint8_t scale, uint16_t color)
 
 void display_splash_credit(void)
 {
-    const uint16_t card_bg     = COLOR_WHITE;
+    const uint16_t card_bg     = UI_THEME_INK;
     const uint16_t card_border = COLOR_BLACK;
     const uint16_t suit_red    = rgb565be(0xD5, 0x00, 0x00);
 
     display_clear(COLOR_NEARBLACK);
 
+#if SC_PANEL_PORTRAIT
+
+    const int card_w = 44, card_h = 64;
+    const int card_x = (DISPLAY_W - card_w) / 2, card_y = DISPLAY_H / 2 - card_h - 4;
+#else
     const int card_x = 6, card_y = 8, card_w = 44, card_h = 64;
+#endif
     display_fill_rect(card_x, card_y, card_w, card_h, card_border);
     display_fill_rect(card_x + 1, card_y + 1, card_w - 2, card_h - 2, card_bg);
 
@@ -601,24 +1516,36 @@ void display_splash_credit(void)
     draw_heart(big_x, big_y, 4, suit_red);
 
     const uint16_t label = rgb565be(160, 160, 160);
+#if SC_PANEL_PORTRAIT
+    const int name_x = 0, avail = DISPLAY_W;
+    int name_y = card_y + card_h + 20;
+#else
     const int name_x = card_x + card_w + 8;
     const int avail  = DISPLAY_W - name_x;
-    int name_w = 7 * 12;
     int name_y = (DISPLAY_H - 16) / 2;
+#endif
+    int name_w = 7 * 12;
     int name_lx = name_x + (avail - name_w) / 2;
     draw_centered(name_x, avail, name_y - 11, "AUTHOR", label, COLOR_BLACK);
     display_draw_string(name_lx, name_y, "jLaHire",
-                        COLOR_HEADER, COLOR_BLACK, 2);
+                        UI_THEME_WIFI, COLOR_BLACK, 2);
 }
 
 void display_splash_credit2(void)
 {
-    const uint16_t fg   = COLOR_WHITE;
+    const uint16_t fg   = UI_THEME_INK;
     const uint16_t bits = rgb565be(70, 70, 70);
 
     display_clear(COLOR_NEARBLACK);
 
+#if SC_PANEL_PORTRAIT
+
+    const int card_w = 44, card_h = 64;
+    const int card_x = (DISPLAY_W - 57) / 2, card_y = DISPLAY_H / 2 - card_h - 4;
+    (void)card_w;
+#else
     const int card_x = 6, card_y = 8, card_w = 44, card_h = 64;
+#endif
 
     display_draw_string(card_x + 4,  card_y + 4,  "1011", bits, COLOR_BLACK, 1);
     display_draw_string(card_x + 14, card_y + 13, "0101", bits, COLOR_BLACK, 1);
@@ -642,16 +1569,34 @@ void display_splash_credit2(void)
     }
 
     const uint16_t label = rgb565be(160, 160, 160);
+#if SC_PANEL_PORTRAIT
+    const int name_x = 0, avail = DISPLAY_W;
+    int name_y = card_y + card_h + 20;
+#else
     const int name_x = card_x + card_w + 8;
     const int avail  = DISPLAY_W - name_x;
-    int name_w = 4 * 12;
     int name_y = (DISPLAY_H - 16) / 2;
+#endif
+    int name_w = 4 * 12;
     int name_lx = name_x + (avail - name_w) / 2;
     draw_centered(name_x, avail, name_y - 11, "CONTRIBUTOR", label, COLOR_BLACK);
     display_draw_string(name_lx, name_y, "Arty",
-                        COLOR_HEADER, COLOR_BLACK, 2);
+                        UI_THEME_WIFI, COLOR_BLACK, 2);
 }
 
+#if SC_PANEL_PORTRAIT
+#define ANIM_Y0      ((DISPLAY_H - 100) / 2)
+#define ANIM_T1      (ANIM_Y0 + 44)
+#define ANIM_T2      (ANIM_Y0 + 62)
+#define ANIM_T3      (ANIM_Y0 + 82)
+#define anim_line    draw_centered2
+#else
+#define ANIM_Y0      0
+#define ANIM_T1      42
+#define ANIM_T2      54
+#define ANIM_T3      66
+#define anim_line    draw_centered
+#endif
 static void display_advisor_scan_stage(const char *subject);
 
 void display_advisor_scanning(void)
@@ -664,10 +1609,10 @@ static void display_advisor_scan_stage(const char *subject)
 {
     const uint16_t wait_color = rgb565be(160, 160, 160);
     display_clear(LILY_BOOT_BG);
-    display_blit_brand(2);
-    draw_centered2(0, DISPLAY_W, 24, "SNIFFING",      ADV_FG,         LILY_BOOT_BG);
-    draw_centered2(0, DISPLAY_W, 44, subject,         LILY_BOOT_TEXT, LILY_BOOT_BG);
-    draw_centered (0, DISPLAY_W, 64, "please wait...", wait_color,     LILY_BOOT_BG);
+    display_blit_brand(ANIM_Y0 + 2);
+    draw_centered2(0, DISPLAY_W, ANIM_Y0 + 24, "SNIFFING",      SCAN_FG,        LILY_BOOT_BG);
+    draw_centered2(0, DISPLAY_W, ANIM_Y0 + 44, subject,         LILY_BOOT_TEXT, LILY_BOOT_BG);
+    draw_centered (0, DISPLAY_W, ANIM_Y0 + 64, "please wait...", wait_color,     LILY_BOOT_BG);
 }
 
 void display_advisor_scanning_wifi(void)
@@ -679,67 +1624,124 @@ void display_advisor_scanning_ble(void)
 {
     const uint16_t wait_color = rgb565be(160, 160, 160);
     display_clear(LILY_BOOT_BG);
-    display_blit_brand(2);
-    draw_centered2(0, DISPLAY_W, 24, "SNIFFING",      ADV_FG,         LILY_BOOT_BG);
-    draw_centered2(0, DISPLAY_W, 44, "BLUETOOTH",      LILY_BOOT_TEXT, LILY_BOOT_BG);
-    draw_centered (0, DISPLAY_W, 64, "please wait...", wait_color,     LILY_BOOT_BG);
+    display_blit_brand(ANIM_Y0 + 2);
+    draw_centered2(0, DISPLAY_W, ANIM_Y0 + 24, "SNIFFING",      SCAN_FG,        LILY_BOOT_BG);
+    draw_centered2(0, DISPLAY_W, ANIM_Y0 + 44, "BLUETOOTH",      LILY_BOOT_TEXT, LILY_BOOT_BG);
+    draw_centered (0, DISPLAY_W, ANIM_Y0 + 64, "please wait...", wait_color,     LILY_BOOT_BG);
 }
 
 #define SCAN_WALK_H 36
-#define SCAN_WALK_Y 2
+#define SCAN_WALK_Y (ANIM_Y0 + 2)
+#if SC_PANEL_PORTRAIT
+
+#define SCAN_WALK_X_MIN (-25)
+#define SCAN_WALK_X_MAX (DISPLAY_W - 75)
+#else
 #define SCAN_WALK_X_MIN 0
 #define SCAN_WALK_X_MAX (DISPLAY_W - SNIFFCHECK_SNIFF_R1_W)
+#endif
+
+#if SC_PANEL_PORTRAIT
+static const int16_t k_sniff_lane_y[] = { 0, 38, 138, 176 };
+#define SNIFF_T1   78
+#define SNIFF_T2   96
+#define SNIFF_T3   116
+#define SNIFF_TXT_Y0 76
+#define SNIFF_TXT_Y1 136
+#else
+static const int16_t k_sniff_lane_y[] = { SCAN_WALK_Y };
+#define SNIFF_T1   ANIM_T1
+#define SNIFF_T2   ANIM_T2
+#define SNIFF_T3   ANIM_T3
+#endif
+#define SNIFF_LANES ((int)(sizeof(k_sniff_lane_y) / sizeof(k_sniff_lane_y[0])))
+
+int display_sniff_lanes(void) { return SNIFF_LANES; }
+
+void display_sniff_clear_lane(int lane)
+{
+    if (lane < 0 || lane >= SNIFF_LANES) return;
+    display_fill_rect(0, k_sniff_lane_y[lane], DISPLAY_W, SCAN_WALK_H, LILY_BOOT_BG);
+}
 
 void display_scan_stage_static(const char *subject)
 {
     const uint16_t wait_color = rgb565be(160, 160, 160);
     display_clear(LILY_BOOT_BG);
-    display_fill_rect(0, SCAN_WALK_Y, DISPLAY_W, SCAN_WALK_H, LILY_BOOT_BG);
-    draw_centered(0, DISPLAY_W, 42, "SNIFFING",      ADV_FG,         LILY_BOOT_BG);
-    draw_centered(0, DISPLAY_W, 54, subject,         LILY_BOOT_TEXT, LILY_BOOT_BG);
-    draw_centered(0, DISPLAY_W, 66, "please wait...", wait_color,    LILY_BOOT_BG);
+    anim_line    (0, DISPLAY_W, SNIFF_T1, "SNIFFING",      SCAN_FG,        LILY_BOOT_BG);
+    anim_line    (0, DISPLAY_W, SNIFF_T2, subject,         LILY_BOOT_TEXT, LILY_BOOT_BG);
+    draw_centered(0, DISPLAY_W, SNIFF_T3, "please wait...", wait_color,    LILY_BOOT_BG);
 }
 
+void display_scan_stage_subject(const char *subject)
+{
+    display_fill_rect(0, SNIFF_T2 - 1, DISPLAY_W, 17, LILY_BOOT_BG);
+    anim_line(0, DISPLAY_W, SNIFF_T2, subject, LILY_BOOT_TEXT, LILY_BOOT_BG);
+}
+
+#if SC_PANEL_PORTRAIT
+#define WALK_TEXT_Y (SNIFF_TXT_Y0 + 4)
+#else
 #define WALK_TEXT_Y (SCAN_WALK_Y + SCAN_WALK_H + 2)
+#endif
+
+#if SC_HAS_TOUCH
+#define WALK_END_HINT "walking"
+#else
+#define WALK_END_HINT "[hold] end walk"
+#endif
+
 void display_walk_screen(const char *pup_name, uint32_t duration_sec,
                          uint16_t wifi, uint16_t ble, bool ending)
 {
     (void)pup_name;
     const uint16_t dim   = rgb565be(160, 160, 160);
-    const uint16_t wific = rgb565be(0x40, 0xC4, 0xF6);
+
+    const uint16_t wific = SCAN_FG;
     char timer[16], counts[28];
 
     if (duration_sec == 0 && wifi == 0 && ble == 0 && !ending) {
         display_clear(LILY_BOOT_BG);
-        display_fill_rect(0, SCAN_WALK_Y, DISPLAY_W, SCAN_WALK_H, LILY_BOOT_BG);
     }
 
     unsigned mm = (unsigned)(duration_sec / 60), ss = (unsigned)(duration_sec % 60);
     snprintf(timer, sizeof(timer), "%u:%02u", mm, ss);
     snprintf(counts, sizeof(counts), "WiFi %u   BLE %u", (unsigned)wifi, (unsigned)ble);
 
+#if SC_PANEL_PORTRAIT
+
+    display_fill_rect(0, SNIFF_TXT_Y0, DISPLAY_W, SNIFF_TXT_Y1 - SNIFF_TXT_Y0, LILY_BOOT_BG);
+#else
     display_fill_rect(0, WALK_TEXT_Y, DISPLAY_W, DISPLAY_H - WALK_TEXT_Y, LILY_BOOT_BG);
-    draw_centered2(0, DISPLAY_W, WALK_TEXT_Y,      timer,  ADV_FG, LILY_BOOT_BG);
+#endif
+    draw_centered2(0, DISPLAY_W, WALK_TEXT_Y,      timer,  SCAN_FG, LILY_BOOT_BG);
     draw_centered (0, DISPLAY_W, WALK_TEXT_Y + 18, counts, wific,  LILY_BOOT_BG);
     draw_centered (0, DISPLAY_W, WALK_TEXT_Y + 28,
-                   ending ? "join AP for report" : "[hold] end walk",
+                   ending ? "join AP for report" : WALK_END_HINT,
                    ending ? LILY_BOOT_TEXT : dim, LILY_BOOT_BG);
 }
 
 void display_scan_walk_frame(int x, bool facing_left, int frame)
 {
+    display_sniff_frame(0, x, facing_left, frame);
+}
+
+void display_sniff_frame(int lane, int x, bool facing_left, int frame)
+{
     int i = frame & 1;
-    display_fill_rect(0, SCAN_WALK_Y, DISPLAY_W, SCAN_WALK_H, LILY_BOOT_BG);
+    if (lane < 0 || lane >= SNIFF_LANES) lane = 0;
+    const int y = k_sniff_lane_y[lane];
+    display_fill_rect(0, y, DISPLAY_W, SCAN_WALK_H, LILY_BOOT_BG);
     if (facing_left) {
         const uint16_t *px = i ? sniffcheck_sniff_l2 : sniffcheck_sniff_l1;
         const uint8_t *mask = i ? sniffcheck_sniff_l2_mask : sniffcheck_sniff_l1_mask;
-        display_draw_image_masked(x, SCAN_WALK_Y,
+        display_draw_image_masked(x, y,
                                   SNIFFCHECK_SNIFF_L1_W, SNIFFCHECK_SNIFF_L1_H,
                                   px, mask);
     } else {
         const uint16_t *px = i ? sniffcheck_sniff_r2 : sniffcheck_sniff_r1;
         const uint8_t *mask = i ? sniffcheck_sniff_r2_mask : sniffcheck_sniff_r1_mask;
-        display_draw_image_masked(x, SCAN_WALK_Y,
+        display_draw_image_masked(x, y,
                                   SNIFFCHECK_SNIFF_R1_W, SNIFFCHECK_SNIFF_R1_H,
                                   px, mask);
     }
@@ -775,8 +1777,8 @@ void display_advisor_scoring_results(uint16_t n_nets, uint16_t n_ble)
 
     display_clear(LILY_BOOT_BG);
     display_fill_rect(0, SCAN_WALK_Y, DISPLAY_W, SCAN_WALK_H, LILY_BOOT_BG);
-    draw_centered(0, DISPLAY_W, 42, "DIGGING INTO",  ADV_FG,         LILY_BOOT_BG);
-    draw_centered(0, DISPLAY_W, 54, "RESULTS",       LILY_BOOT_TEXT, LILY_BOOT_BG);
+    anim_line(0, DISPLAY_W, ANIM_T1, "DIGGING INTO",  SCAN_FG,        LILY_BOOT_BG);
+    anim_line(0, DISPLAY_W, ANIM_T2, "RESULTS",       LILY_BOOT_TEXT, LILY_BOOT_BG);
 
     snprintf(wifi_n, sizeof(wifi_n), "%u", (unsigned)n_nets);
     snprintf(ble_n, sizeof(ble_n), "%u", (unsigned)n_ble);
@@ -789,11 +1791,11 @@ void display_advisor_scoring_results(uint16_t n_nets, uint16_t n_ble)
     int x = (DISPLAY_W - total_w) / 2;
     if (x < 0) x = 0;
 
-    display_draw_string(x, 66, wifi_lbl, COLOR_HEADER, LILY_BOOT_BG, 1);
-    display_draw_string(x + wifi_lbl_w, 66, wifi_n, COLOR_WHITE, LILY_BOOT_BG, 1);
+    display_draw_string(x, ANIM_T3, wifi_lbl, SCAN_FG, LILY_BOOT_BG, 1);
+    display_draw_string(x + wifi_lbl_w, ANIM_T3, wifi_n, SCAN_FG, LILY_BOOT_BG, 1);
     x += wifi_lbl_w + wifi_n_w + seg_gap;
-    display_draw_string(x, 66, ble_lbl, COLOR_HEADER, LILY_BOOT_BG, 1);
-    display_draw_string(x + ble_lbl_w, 66, ble_n, COLOR_WHITE, LILY_BOOT_BG, 1);
+    display_draw_string(x, ANIM_T3, ble_lbl, SCAN_FG, LILY_BOOT_BG, 1);
+    display_draw_string(x + ble_lbl_w, ANIM_T3, ble_n, SCAN_FG, LILY_BOOT_BG, 1);
 }
 
 void display_advisor_summary(uint16_t n_nets, uint16_t n_ble,
@@ -802,36 +1804,34 @@ void display_advisor_summary(uint16_t n_nets, uint16_t n_ble,
 {
     char buf[32];
 
-    display_fill_rect(0, 0, DISPLAY_W, 18, LILY_BOOT_BG);
-    display_blit_brand(0);
-
-    display_fill_rect(0, 18, DISPLAY_W, DISPLAY_H - 18, ADV_BG);
+    display_page_begin();
+    display_draw_title("SCAN RESULT", NULL);
 
     snprintf(buf, sizeof(buf), "%u networks  %u BLE",
              (uint8_t)n_nets, (uint8_t)n_ble);
-    draw_centered(0, DISPLAY_W, 20, buf, ADV_FG, ADV_BG);
+    draw_centered(UI_WIN_X, UI_WIN_W, 20, buf, ADV_FG, ADV_BG);
 
     snprintf(buf, sizeof(buf), "2.4GHz:%u   5GHz:%u", n_2g, n_5g);
-    draw_centered(0, DISPLAY_W, 29, buf, ADV_FG, ADV_BG);
+    draw_centered(UI_WIN_X, UI_WIN_W, 29, buf, ADV_FG, ADV_BG);
 
     if (best) {
         char ssid[22];
         strlcpy(ssid, best->ssid, sizeof(ssid));
-        draw_centered(0, DISPLAY_W, 38, ssid, threat_band_color(best->threat_level), ADV_BG);
+        draw_centered(UI_WIN_X, UI_WIN_W, 38, ssid, threat_band_color(best->threat_level), ADV_BG);
     } else {
-        draw_centered(0, DISPLAY_W, 38, "No safe network", COLOR_DANGER, ADV_BG);
+        draw_centered(UI_WIN_X, UI_WIN_W, 38, "No safe network", UI_THEME_AVOID, ADV_BG);
     }
 
     if (best) {
         snprintf(buf, sizeof(buf), "ID:%u/100  %s",
                  best->identity_score, threat_word(best->threat_level));
-        draw_centered(0, DISPLAY_W, 47, buf, ADV_FG, ADV_BG);
+        draw_centered(UI_WIN_X, UI_WIN_W, 47, buf, ADV_FG, ADV_BG);
     }
 
     draw_centered(0, DISPLAY_W, 56, "Showing best pick...",
                   rgb565be(160, 160, 160), ADV_BG);
 
-    draw_centered(0, DISPLAY_W, 65, "[BOOT]cycle [HOLD]rescan", ADV_FG, ADV_BG);
+    draw_centered(UI_WIN_X, UI_WIN_W, 65, "[BOOT]cycle [HOLD]rescan", ADV_FG, ADV_BG);
 }
 
 void display_advisor_recommend(const ap_score_t *ap, uint8_t rank,
@@ -846,29 +1846,16 @@ void display_advisor_recommend(const ap_score_t *ap, uint8_t rank,
     int idx_px, idx_x;
     int ssid_area_w;
 
-    display_fill_rect(0, 0, DISPLAY_W, 18, ADV_BG);
-    uint16_t hdr_fg = COLOR_HEADER;
+    display_page_begin();
 
     snprintf(idx, sizeof(idx), "%u/%u", (unsigned)rank, (unsigned)n_nets);
-    idx_px = (int)strlen(idx) * 6;
-    idx_x = DISPLAY_W - idx_px - 2;
-    if (idx_x < 0) idx_x = 0;
-    ssid_area_w = idx_x - 4;
-    if (ssid_area_w < 24) ssid_area_w = 24;
+    display_draw_title(ap->ssid[0] ? ap->ssid : "<hidden>", idx);
+    (void)idx_px; (void)idx_x; (void)ssid_area_w;
 
-    int max_scale1 = ssid_area_w / 6;
-    if (max_scale1 < 1) max_scale1 = 1;
-    if (max_scale1 > 26) max_scale1 = 26;
-    char ssid[27];
-    snprintf(ssid, sizeof(ssid), "%.*s", max_scale1, ap->ssid);
-    display_draw_string(2, 4, ssid, hdr_fg, ADV_BG, 1);
-
-    display_draw_string(idx_x, 4, idx, rgb565be(160, 160, 160), ADV_BG, 1);
-    display_fill_rect(0, 18, DISPLAY_W, DISPLAY_H - 18, ADV_BG);
-
-    display_draw_string(2, 20, threat_word(ap->threat_level), band_col, ADV_BG, 1);
+    display_draw_string(UI_WIN_X, UI_WIN_Y + 2, threat_word(ap->threat_level),
+                        band_col, ADV_BG, 1);
     snprintf(buf, sizeof(buf), "ID:%u/100", ap->identity_score);
-    display_draw_string(DISPLAY_W - (int)strlen(buf) * 6 - 2, 20,
+    display_draw_string(UI_WIN_X1 - (int)strlen(buf) * 6, UI_WIN_Y + 2,
                         buf, ADV_FG, ADV_BG, 1);
 
     const char *auth_str = "OPEN";
@@ -908,23 +1895,23 @@ void display_advisor_recommend(const ap_score_t *ap, uint8_t rank,
             strlcpy(reason, "Vendor unknown", sizeof(reason));
         }
     }
-    uint16_t reason_col = warn_color ? COLOR_CAUTION : ADV_FG;
-    draw_centered(0, DISPLAY_W, 29, reason, reason_col, ADV_BG);
+    uint16_t reason_col = warn_color ? UI_THEME_CAUTION : ADV_FG;
+    draw_centered(UI_WIN_X, UI_WIN_W, 29, reason, reason_col, ADV_BG);
 
     snprintf(buf, sizeof(buf), "B:%s RSSI:%ddBm",
              ap->band_5g ? "5G" : "2G", (int)ap->rssi);
-    draw_centered(0, DISPLAY_W, 38, buf, COLOR_HEADER, ADV_BG);
+    draw_centered(UI_WIN_X, UI_WIN_W, 38, buf, UI_THEME_WIFI, ADV_BG);
 
     snprintf(buf, sizeof(buf), "ENC:%s PMF:%c WPS:%c",
              auth_str,
              ap->rsn_pmf_required ? 'r' : 'n',
              ap->has_wps ? 'y' : 'n');
-    draw_centered(0, DISPLAY_W, 47, buf, COLOR_OK, ADV_BG);
+    draw_centered(UI_WIN_X, UI_WIN_W, 47, buf, UI_THEME_OK, ADV_BG);
 
     snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X",
              ap->bssid[0], ap->bssid[1], ap->bssid[2],
              ap->bssid[3], ap->bssid[4], ap->bssid[5]);
-    draw_centered(0, DISPLAY_W, 56, buf, rgb565be(160, 160, 160), ADV_BG);
+    draw_centered(UI_WIN_X, UI_WIN_W, 56, buf, rgb565be(160, 160, 160), ADV_BG);
 }
 
 void display_advisor_no_safe(uint16_t n_nets, uint8_t n_2g,
@@ -932,95 +1919,193 @@ void display_advisor_no_safe(uint16_t n_nets, uint8_t n_2g,
 {
     char buf[32];
 
-    display_fill_rect(0, 0, DISPLAY_W, 18, COLOR_DANGER);
-    draw_centered2(0, DISPLAY_W, 2, "NO SAFE WiFi", ADV_FG, COLOR_DANGER);
+    display_page_begin();
+    display_draw_title("NO SAFE WiFi", NULL);
 
-    display_fill_rect(0, 18, DISPLAY_W, DISPLAY_H - 18, ADV_BG);
-
-    draw_centered(0, DISPLAY_W, 20, "USE CELLULAR DATA",      COLOR_DANGER,  ADV_BG);
-    draw_centered(0, DISPLAY_W, 29, "All networks are risky", COLOR_CAUTION, ADV_BG);
+    draw_centered(UI_WIN_X, UI_WIN_W, 20, "USE CELLULAR DATA",      UI_THEME_AVOID,  ADV_BG);
+    draw_centered(UI_WIN_X, UI_WIN_W, 29, "All networks are risky", UI_THEME_CAUTION, ADV_BG);
 
     snprintf(buf, sizeof(buf), "%u networks scanned", (uint8_t)n_nets);
-    draw_centered(0, DISPLAY_W, 38, buf, ADV_FG, ADV_BG);
+    draw_centered(UI_WIN_X, UI_WIN_W, 38, buf, ADV_FG, ADV_BG);
 
     snprintf(buf, sizeof(buf), "2.4GHz:%u  5GHz:%u  BLE:%u", n_2g, n_5g, (uint8_t)n_ble);
-    draw_centered(0, DISPLAY_W, 47, buf, ADV_FG, ADV_BG);
+    draw_centered(UI_WIN_X, UI_WIN_W, 47, buf, ADV_FG, ADV_BG);
 
-    draw_centered(0, DISPLAY_W, 56, "Stay off public WiFi", COLOR_CAUTION, ADV_BG);
-    draw_centered(0, DISPLAY_W, 65, "[HOLD] rescan",        ADV_FG,        ADV_BG);
+    draw_centered(UI_WIN_X, UI_WIN_W, 56, "Stay off public WiFi", UI_THEME_CAUTION, ADV_BG);
+#if !SC_HAS_TOUCH
+    draw_centered(UI_WIN_X, UI_WIN_W, 65, "[HOLD] rescan",        ADV_FG,        ADV_BG);
+#endif
 }
 
+#if SC_PANEL_LARGE
+#define DETAILS_TITLE_FG   UI_THEME_TITLE
+#define DETAILS_DIVIDER    UI_THEME_DIVIDER
+#define DETAILS_PAGE_FG    UI_THEME_MUTED
+#define DETAILS_FOOTER_FG  UI_THEME_MUTED
+#define DETAILS_BG         UI_THEME_BG
+#define DETAILS_FG         UI_THEME_INK
+#else
 #define DETAILS_TITLE_FG   rgb565be(0x00, 0xFF, 0x00)
 #define DETAILS_DIVIDER    rgb565be(0x00, 0x7A, 0x00)
 #define DETAILS_PAGE_FG    rgb565be(160, 160, 160)
 #define DETAILS_FOOTER_FG  rgb565be(120, 120, 120)
 #define DETAILS_BG         COLOR_BLACK
+#define DETAILS_FG         UI_THEME_INK
+#endif
 
 static uint16_t pdc_class_row_color(uint8_t evclass)
 {
     switch (evclass) {
-    case PDC_CLASS_PHYSICAL_STRONG:    return COLOR_SAFE;
-    case PDC_CLASS_PHYSICAL_CANDIDATE: return COLOR_OK;
+    case PDC_CLASS_PHYSICAL_STRONG:    return UI_THEME_SAFE;
+    case PDC_CLASS_PHYSICAL_CANDIDATE: return UI_THEME_OK;
     default:                           return DETAILS_PAGE_FG;
     }
+}
+
+static bool s_details_replay;
+
+void display_details_set_replay(bool replay) { s_details_replay = replay; }
+
+void display_details_chrome_actions(const char *title, uint8_t page_idx,
+                                    uint8_t page_total,
+                                    const char *act1, const char *act2)
+{
+
+    s_card_overflow = false;
+    s_card_dropped = 0;
+
+    display_page_begin();
+
+    char ind[12];
+    snprintf(ind, sizeof(ind), "%s%u/%u", s_details_replay ? "R " : "",
+             (unsigned)(page_idx + 1), (unsigned)page_total);
+
+#if SC_PANEL_LARGE
+
+    display_draw_title(title, ind);
+#else
+    display_fill_rect(UI_WIN_X, 0, UI_WIN_W, 18, DETAILS_BG);
+    if (title && title[0]) {
+        display_draw_string(UI_WIN_X, 5, title, DETAILS_TITLE_FG, DETAILS_BG, 1);
+    }
+    int ind_px = (int)strlen(ind) * 6;
+
+    int ind_x  = UI_WIN_X1 - ind_px - 1;
+    if (ind_x < UI_WIN_X) ind_x = UI_WIN_X;
+    display_draw_string(ind_x, 5, ind, DETAILS_PAGE_FG, DETAILS_BG, 1);
+
+    display_fill_rect(UI_WIN_X, 18, UI_WIN_W, 1, DETAILS_DIVIDER);
+#endif
+
+#if SC_HAS_TOUCH
+
+    sc_abar_draw(act1, act2, "back");
+#else
+    char footer[32];
+    snprintf(footer, sizeof(footer), "[1] %s  [2] %s",
+             act1 ? act1 : "", act2 ? act2 : "");
+    int foot_px = (int)strlen(footer) * 6;
+    int foot_x  = (DISPLAY_W - foot_px) / 2;
+    if (foot_x < 0) foot_x = 0;
+    display_draw_string(foot_x, 70, footer, DETAILS_FOOTER_FG, DETAILS_BG, 1);
+#endif
 }
 
 void display_details_chrome_footer(const char *title, uint8_t page_idx,
                                    uint8_t page_total, const char *footer)
 {
-    display_clear(DETAILS_BG);
 
-    display_fill_rect(0, 0, DISPLAY_W, 18, DETAILS_BG);
-    if (title && title[0]) {
-        display_draw_string(4, 5, title, DETAILS_TITLE_FG, DETAILS_BG, 1);
-    }
-
-    char ind[8];
-    snprintf(ind, sizeof(ind), "%u/%u",
-             (unsigned)(page_idx + 1), (unsigned)page_total);
-    int ind_px = (int)strlen(ind) * 6;
-    int ind_x  = DISPLAY_W - ind_px - 3;
-    if (ind_x < 0) ind_x = 0;
-    display_draw_string(ind_x, 5, ind, DETAILS_PAGE_FG, DETAILS_BG, 1);
-
-    display_fill_rect(0, 18, DISPLAY_W, 1, DETAILS_DIVIDER);
-
-    int foot_px = (int)strlen(footer) * 6;
-    int foot_x  = (DISPLAY_W - foot_px) / 2;
-    if (foot_x < 0) foot_x = 0;
-    display_draw_string(foot_x, 70, footer, DETAILS_FOOTER_FG, DETAILS_BG, 1);
+    (void)footer;
+    display_details_chrome_actions(title, page_idx, page_total, "more", "next");
 }
 
 void display_details_chrome(const char *title, uint8_t page_idx, uint8_t page_total)
 {
-
-    display_details_chrome_footer(title, page_idx, page_total, "[1] more  [2] back");
+    display_details_chrome_actions(title, page_idx, page_total, "more", "back");
 }
 
-#define DETAILS_COLS_PER_ROW 26
-static const int DETAILS_ROW_Y[5] = { 20, 29, 38, 47, 56 };
+#define DETAILS_COLS_PER_ROW UI_WIN_COLS
+
+#define DETAILS_ROWS  5
+
+#if SC_PANEL_LARGE
+#define DETAILS_ROW_PITCH  (UI_WIN_H / DETAILS_ROWS)
+#define DETAILS_ROW_TOP    (UI_WIN_Y + (DETAILS_ROW_PITCH - 8) / 2)
+static inline int det_row_y(uint8_t row)
+{
+    return DETAILS_ROW_TOP + (int)row * DETAILS_ROW_PITCH;
+}
+
+#define DETAILS_BADGE_Y  (UI_WIN_Y1 - SNIFFCHECK_SAFE_H - 2)
+#else
+static const int DETAILS_ROW_Y[DETAILS_ROWS] = { 20, 29, 38, 47, 56 };
+static inline int det_row_y(uint8_t row) { return DETAILS_ROW_Y[row]; }
+#define DETAILS_BADGE_Y  47
+#endif
 
 static void det_row(uint8_t row, uint16_t fg, const char *text)
 {
-    if (row >= 5) return;
-    display_draw_string(2, DETAILS_ROW_Y[row], text, fg, DETAILS_BG, 1);
+    if (row >= DETAILS_ROWS) return;
+    char buf[48];
+    strlcpy(buf, text ? text : "", sizeof(buf));
+    display_fit_cols(buf, sizeof(buf), DETAILS_COLS_PER_ROW);
+    display_draw_string(UI_WIN_X, det_row_y(row), buf, fg, DETAILS_BG, 1);
 }
 
-static void det_rowf(uint8_t row, uint16_t fg, const char *fmt, ...)
+static bool det_is_number(const char *v)
 {
-    char buf[40];
-    va_list ap;
-    va_start(ap, fmt);
-    vsnprintf(buf, sizeof(buf), fmt, ap);
-    va_end(ap);
-    det_row(row, fg, buf);
+    if (!v || !*v) return false;
+    bool digit = false;
+    for (const char *q = v; *q; q++) {
+        if (*q >= '0' && *q <= '9') { digit = true; continue; }
+        if (strchr("+-. ,/%:x", *q))  continue;
+
+        if (digit && strchr("dBmsKMGkHzip", *q)) continue;
+        return false;
+    }
+    return digit;
+}
+
+static void det_kv(uint8_t row, const char *label, const char *value,
+                   uint16_t vcol)
+{
+    if (row >= DETAILS_ROWS) return;
+    const int y = det_row_y(row);
+
+    char lbuf[40];
+    snprintf(lbuf, sizeof(lbuf), "%s:", label ? label : "");
+
+    const char *val = value ? value : "";
+    int vlen = (int)strlen(val);
+    int cols = UI_COLS_FROM(UI_WIN_X);
+
+    int lcols = cols - vlen - 1;
+    if (lcols < 3) {
+
+        display_fit_cols(lbuf, sizeof(lbuf), cols);
+        display_draw_string(UI_WIN_X, y, lbuf, DETAILS_FG, DETAILS_BG, 1);
+        return;
+    }
+    display_fit_cols(lbuf, sizeof(lbuf), lcols);
+
+    display_draw_string(UI_WIN_X, y, lbuf, DETAILS_FG, DETAILS_BG, 1);
+
+    if (!*val) return;
+    if (vcol == UI_THEME_MUTED)
+        vcol = det_is_number(val) ? UI_THEME_NUM : UI_THEME_MUTED;
+
+    int vx = UI_WIN_X1 - vlen * 6;
+    int min_x = UI_WIN_X + ((int)strlen(lbuf) + 1) * 6;
+    if (vx < min_x) vx = min_x;
+    display_draw_string(vx, y, val, vcol, DETAILS_BG, 1);
 }
 
 static uint8_t det_row_wrap(uint8_t start_row, uint8_t max_rows,
                              uint16_t fg, const char *text)
 {
-    if (!text || !*text || !max_rows || start_row >= 5) return 0;
-    if (start_row + max_rows > 5) max_rows = 5 - start_row;
+    if (!text || !*text || !max_rows || start_row >= DETAILS_ROWS) return 0;
+    if (start_row + max_rows > DETAILS_ROWS)
+        max_rows = DETAILS_ROWS - start_row;
 
     char buf[DETAILS_COLS_PER_ROW + 4];
     uint8_t rows = 0;
@@ -1062,11 +2147,11 @@ static uint8_t det_row_wrap(uint8_t start_row, uint8_t max_rows,
 static uint16_t verdict_color(uint8_t v)
 {
     switch (v) {
-    case VERDICT_GREEN:  return COLOR_SAFE;
-    case VERDICT_YELLOW: return COLOR_OK;
-    case VERDICT_ORANGE: return COLOR_CAUTION;
-    case VERDICT_RED:    return COLOR_DANGER;
-    default:             return COLOR_WHITE;
+    case VERDICT_GREEN:  return UI_THEME_SAFE;
+    case VERDICT_YELLOW: return UI_THEME_OK;
+    case VERDICT_ORANGE: return UI_THEME_CAUTION;
+    case VERDICT_RED:    return UI_THEME_AVOID;
+    default:             return DETAILS_FG;
     }
 }
 
@@ -1077,17 +2162,17 @@ static uint16_t threat_color(uint8_t threat_level)
 
 static uint16_t score_color(uint8_t score)
 {
-    if (score >= 90) return COLOR_SAFE;
-    if (score >= 70) return COLOR_OK;
-    if (score >= 50) return COLOR_CAUTION;
-    return COLOR_DANGER;
+    if (score >= 90) return UI_THEME_SAFE;
+    if (score >= 70) return UI_THEME_OK;
+    if (score >= 50) return UI_THEME_CAUTION;
+    return UI_THEME_AVOID;
 }
 
 static uint16_t rssi_color(int8_t rssi)
 {
-    if (rssi >= -75) return COLOR_SAFE;
-    if (rssi >= -88) return COLOR_OK;
-    return COLOR_OK;
+    if (rssi >= -75) return UI_THEME_SAFE;
+    if (rssi >= -88) return UI_THEME_OK;
+    return UI_THEME_OK;
 }
 
 static uint16_t auth_color(wifi_auth_mode_t a)
@@ -1095,14 +2180,14 @@ static uint16_t auth_color(wifi_auth_mode_t a)
     switch (a) {
     case WIFI_AUTH_WPA3_PSK:
     case WIFI_AUTH_WPA3_ENTERPRISE:
-    case WIFI_AUTH_WPA2_WPA3_PSK:   return COLOR_SAFE;
+    case WIFI_AUTH_WPA2_WPA3_PSK:   return UI_THEME_SAFE;
     case WIFI_AUTH_WPA2_PSK:
-    case WIFI_AUTH_ENTERPRISE:      return COLOR_SAFE;
-    case WIFI_AUTH_WPA_WPA2_PSK:    return COLOR_OK;
-    case WIFI_AUTH_WPA_PSK:         return COLOR_CAUTION;
-    case WIFI_AUTH_WEP:             return COLOR_DANGER;
-    case WIFI_AUTH_OPEN:            return COLOR_CAUTION;
-    default:                         return COLOR_WHITE;
+    case WIFI_AUTH_ENTERPRISE:      return UI_THEME_SAFE;
+    case WIFI_AUTH_WPA_WPA2_PSK:    return UI_THEME_OK;
+    case WIFI_AUTH_WPA_PSK:         return UI_THEME_CAUTION;
+    case WIFI_AUTH_WEP:             return UI_THEME_AVOID;
+    case WIFI_AUTH_OPEN:            return UI_THEME_CAUTION;
+    default:                         return DETAILS_FG;
     }
 }
 
@@ -1110,16 +2195,16 @@ static uint16_t class_color(uint8_t cls)
 {
     switch (cls) {
     case EUI_CLASS_INVESTIGATION:
-    case EUI_CLASS_ATTACK_SIGNAL:     return COLOR_DANGER;
+    case EUI_CLASS_ATTACK_SIGNAL:     return UI_THEME_AVOID;
     case EUI_CLASS_SURVEILLANCE_CAM:
-    case EUI_CLASS_DEV_MODULE:        return COLOR_CAUTION;
+    case EUI_CLASS_DEV_MODULE:        return UI_THEME_CAUTION;
 
     case EUI_CLASS_TRACKER:
     case EUI_CLASS_DRONE:
     case EUI_CLASS_SURVEILLANCE_OUI:
-    case EUI_CLASS_MAKER_BOARD:       return COLOR_OK;
+    case EUI_CLASS_MAKER_BOARD:       return UI_THEME_OK;
     case EUI_CLASS_ENTERPRISE_AP:
-    case EUI_CLASS_STANDARDS:         return COLOR_SAFE;
+    case EUI_CLASS_STANDARDS:         return UI_THEME_SAFE;
     case EUI_CLASS_PHONE:
     case EUI_CLASS_MOBILE:
     case EUI_CLASS_TABLET:
@@ -1131,12 +2216,12 @@ static uint16_t class_color(uint8_t cls)
     case EUI_CLASS_BEACON:            return rgb565be(0x40, 0xC4, 0xF6);
     case EUI_CLASS_MEDICAL:
     case EUI_CLASS_VEHICLE:
-    case EUI_CLASS_ACCESS_CONTROL:    return COLOR_OK;
+    case EUI_CLASS_ACCESS_CONTROL:    return UI_THEME_OK;
     default:                          return DETAILS_PAGE_FG;
     }
 }
 
-static const char *auth_short(wifi_auth_mode_t a)
+const char *display_auth_word(wifi_auth_mode_t a)
 {
     switch (a) {
     case WIFI_AUTH_OPEN:            return "Open";
@@ -1296,224 +2381,261 @@ uint8_t display_details_wifi_adv(const ap_score_t *ap,
                                   const ble_results_t *ble,
                                   uint8_t page_idx)
 {
-    const uint8_t TOTAL = 11;
+    const uint8_t TOTAL = 8;
     if (!ap) { display_details_chrome("WIFI", 0, TOTAL); return TOTAL; }
     uint8_t p = page_idx % TOTAL;
 
     char title[24];
     static const char *page_titles[] = {
-        "ID", "SECURITY", "IDENTITY", "THREAT",
-        "L2/L3", "META", "VETTER", "VET DETAIL", "SUMMARY", "LINK", "WHAT TO DO",
+        "IDENTITY", "SECURITY", "THREAT", "CHECKS",
+        "OBSERVED", "CLUSTER", "SUMMARY", "WHAT TO DO",
     };
     snprintf(title, sizeof(title), "WIFI %s", page_titles[p]);
-    display_details_chrome_footer(title, p, TOTAL, "[1] more  [2] next");
+    display_details_chrome_actions(title, p, TOTAL, "more", "next");
+
+    char buf[64];
+    int y;
 
     switch (p) {
-    case 0: {
-        uint8_t row = det_row_wrap(0, 2, COLOR_WHITE, ap->ssid);
-        if (row < 5) {
-            det_rowf(row++, DETAILS_PAGE_FG,
-                     "%02X:%02X:%02X:%02X:%02X:%02X",
-                     ap->bssid[0], ap->bssid[1], ap->bssid[2],
-                     ap->bssid[3], ap->bssid[4], ap->bssid[5]);
-        }
-        if (row < 5) {
-            det_rowf(row++, ap->vendor[0] ? COLOR_WHITE : COLOR_CAUTION,
-                     "%-15.20s /%u",
-                     ap->vendor[0] ? ap->vendor : "Unknown",
-                     (unsigned)(ap->mac_match_len ? ap->mac_match_len : 24));
-        }
 
-        if (row < 4) {
-            det_rowf(row++, class_color(ap->device_class), "%-8s %s",
-                     eui_class_label(ap->device_class),
-                     ap->band_5g ? "5GHz" : "2.4GHz");
-        }
-        if (row < 5) {
-            det_rowf(row, threat_color(ap->threat_level),
-                     "ID:%u thr:%s rssi:%d", ap->identity_score,
-                     threat_word(ap->threat_level), (int)ap->rssi);
-        }
-        break;
-    }
-    case 1: {
-        det_rowf(0, auth_color(ap->auth), "Auth: %s", auth_short(ap->auth));
-        det_rowf(1, ap->rsn_pmf_required ? COLOR_SAFE : DETAILS_PAGE_FG,
-                 "PMF: req=%s cap=%s",
-                 ap->rsn_pmf_required ? "Y" : "N",
-                 ap->has_rsn ? "Y" : "?");
-        det_rowf(2, (ap->has_wps || ap->pmkid_exposed) ? COLOR_OK : COLOR_SAFE,
-                 "WPS:%s crack:%s", ap->has_wps ? "on" : "off",
-                 ap->pmkid_exposed ? "yes" : "no");
-        if (ap->rsn_group_suite) {
-            det_rowf(3, DETAILS_PAGE_FG,
-                     "RSN grp: %02X%02X%02X-%02u",
-                     ap->rsn_group_oui[0], ap->rsn_group_oui[1],
-                     ap->rsn_group_oui[2], ap->rsn_group_suite);
-        }
-        det_rowf(4, DETAILS_PAGE_FG,
-                 "Cntry: %s",
-                 ap->country_code[0] ? ap->country_code : "?");
-        break;
-    }
-    case 2: {
-        det_rowf(0, score_color(ap->identity_score),
-                 "IDENTITY: %u/100", ap->identity_score);
-        det_rowf(1, COLOR_WHITE, "conf: %u/100", ap->identity_conf);
-        det_rowf(2, COLOR_WHITE, "base:%u  hygiene:-%u",
+    case 0:
+
+        y = display_draw_card_line(UI_CARD_TOP,
+                                   ap->ssid[0] ? ap->ssid : "(hidden)",
+                                   ap->ssid[0] ? threat_color(ap->threat_level)
+                                               : UI_THEME_MUTED);
+
+        snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X",
+                 ap->bssid[0], ap->bssid[1], ap->bssid[2],
+                 ap->bssid[3], ap->bssid[4], ap->bssid[5]);
+        y = display_draw_card_row(y, "BSSID", buf, UI_THEME_MUTED, UI_THEME_INK);
+
+        snprintf(buf, sizeof(buf), "%.44s  /%u",
+                 ap->vendor[0] ? ap->vendor : "Unknown",
+                 (unsigned)(ap->mac_match_len ? ap->mac_match_len : 24));
+        y = display_draw_card_row(y, "Vendor", buf, UI_THEME_MUTED,
+                                  ap->vendor[0] ? UI_THEME_INK : UI_THEME_CAUTION);
+
+        y = display_draw_card_row(y, "Class", eui_class_label(ap->device_class),
+                                  UI_THEME_MUTED, class_color(ap->device_class));
+
+        snprintf(buf, sizeof(buf), "%s, %d dBm",
+                 ap->band_5g ? "5 GHz" : "2.4 GHz", (int)ap->rssi);
+        y = display_draw_card_row(y, "Radio", buf, UI_THEME_MUTED, UI_THEME_INK);
+
+        snprintf(buf, sizeof(buf), "%u/100, confidence %u",
+                 ap->identity_score, ap->identity_conf);
+        y = display_draw_card_row(y, "Identity", buf, UI_THEME_MUTED,
+                                  score_color(ap->identity_score));
+
+        snprintf(buf, sizeof(buf), "base %u, hygiene -%u",
                  ap->base_quality, ap->hygiene);
-        if (ap->mac_match_len)
-            det_rowf(3, DETAILS_PAGE_FG, "vendor match: /%u", ap->mac_match_len);
-        det_rowf(4, threat_color(ap->threat_level),
-                 "threat: %s", threat_word(ap->threat_level));
-        break;
-    }
-    case 3: {
-        det_rowf(0, threat_color(ap->threat_level),
-                 "THREAT: %s", threat_word(ap->threat_level));
+        y = display_draw_card_row(y, "Quality", buf, UI_THEME_MUTED, UI_THEME_MUTED);
 
-        char sig[96] = "";
-        if (ap->pwnagotchi)     strlcat(sig, "PWNAGOTCHI ", sizeof(sig));
-        if (ap->open_clone)     strlcat(sig, "CLONE ",  sizeof(sig));
-        if (ap->karma_suspect)  strlcat(sig, "KARMA ",  sizeof(sig));
-        if (ap->deauth_flood)   strlcat(sig, "DEAUTH ", sizeof(sig));
-        if (ap->twin_detected)  strlcat(sig, "TWIN ",   sizeof(sig));
-        if (ap->vendor_mismatch)strlcat(sig, "VMISMATCH ", sizeof(sig));
-        if (ap->has_wps)        strlcat(sig, "WPS ",    sizeof(sig));
-        if (ap->has_rsn && !ap->rsn_pmf_required) strlcat(sig, "NOPMF ", sizeof(sig));
-        if (sig[0])
-            det_row_wrap(1, 2, threat_color(ap->threat_level), sig);
+        y = display_draw_card_row(y, "Threat", threat_word(ap->threat_level),
+                                  UI_THEME_MUTED, threat_color(ap->threat_level));
+        break;
+
+    case 1:
+        y = UI_CARD_TOP;
+
+        y = display_draw_card_row(y, "Auth", display_auth_word(ap->auth),
+                                  UI_THEME_MUTED, auth_color(ap->auth));
+
+        y = display_draw_card_row(y, "PMF",
+                ap->rsn_pmf_required ? "Required, and capable"
+              : ap->has_rsn          ? "Capable, not required"
+                                     : "Not offered",
+                UI_THEME_MUTED,
+                ap->rsn_pmf_required ? UI_THEME_SAFE : UI_THEME_CAUTION);
+
+        y = display_draw_card_row(y, "WPS",
+                ap->pmkid_exposed ? "On, and the PMKID is exposed"
+              : ap->has_wps       ? "On - PIN attacks apply"
+                                  : "Off",
+                UI_THEME_MUTED,
+                (ap->has_wps || ap->pmkid_exposed) ? UI_THEME_CAUTION
+                                                   : UI_THEME_SAFE);
+
+        if (ap->rsn_group_suite) {
+            snprintf(buf, sizeof(buf), "%02X:%02X:%02X suite %u",
+                     ap->rsn_group_oui[0], ap->rsn_group_oui[1],
+                     ap->rsn_group_oui[2], (unsigned)ap->rsn_group_suite);
+            y = display_draw_card_row(y, "RSN group", buf,
+                                      UI_THEME_MUTED, UI_THEME_INK);
+        }
+
+        y = display_draw_card_row(y, "Country",
+                ap->country_code[0] ? ap->country_code : "Not advertised",
+                UI_THEME_MUTED,
+                ap->country_code[0] ? UI_THEME_INK : UI_THEME_MUTED);
+        break;
+
+    case 2: {
+        y = display_draw_card_line(UI_CARD_TOP, threat_word(ap->threat_level),
+                                   threat_color(ap->threat_level));
+
+        char sig[128] = "";
+        if (ap->pwnagotchi)      strlcat(sig, "Pwnagotchi, ", sizeof(sig));
+        if (ap->open_clone)      strlcat(sig, "open clone, ", sizeof(sig));
+        if (ap->karma_suspect)   strlcat(sig, "KARMA, ",      sizeof(sig));
+        if (ap->deauth_flood)    strlcat(sig, "deauth flood, ", sizeof(sig));
+        if (ap->twin_detected)   strlcat(sig, "evil twin, ",  sizeof(sig));
+        if (ap->vendor_mismatch) strlcat(sig, "vendor mismatch, ", sizeof(sig));
+        if (ap->has_wps)         strlcat(sig, "WPS on, ",     sizeof(sig));
+        if (ap->has_rsn && !ap->rsn_pmf_required)
+            strlcat(sig, "no PMF, ", sizeof(sig));
+        size_t sl = strlen(sig);
+        if (sl >= 2) sig[sl - 2] = '\0';
+
+        y = display_draw_card_row(y, "Findings", sig[0] ? sig : "None",
+                                  UI_THEME_MUTED,
+                                  sig[0] ? threat_color(ap->threat_level)
+                                         : UI_THEME_SAFE);
 
         char fl[96];
         eui_flags_to_str(ap->eui_flags, fl, sizeof(fl));
-        if (fl[0]) {
-            char full[112];
-            snprintf(full, sizeof(full), "flags: %s", fl);
-            det_row_wrap(3, 2, DETAILS_PAGE_FG, full);
-        }
-        break;
-    }
-    case 4: {
-        det_rowf(0, ap->l2l3_signal_count > 0 ? COLOR_SAFE : DETAILS_PAGE_FG,
-                 "CDP:%u  LLDP:%u  DHCP:%u",
-                 ap->cdp_count, ap->lldp_count, ap->dhcp_count);
-        if (ap->cdp_device_id[0])
-            det_rowf(1, COLOR_SAFE, "cdp: %s", ap->cdp_device_id);
-        if (ap->lldp_system_name[0])
-            det_rowf(2, COLOR_SAFE, "sys: %s", ap->lldp_system_name);
-        if (ap->dhcp_vendor_class[0])
-            det_rowf(3, COLOR_SAFE, "dhcp: %s", ap->dhcp_vendor_class);
-        det_rowf(4, ap->l2l3_signal_count > 0 ? COLOR_SAFE : DETAILS_PAGE_FG,
-                 "signals: %u/3", ap->l2l3_signal_count);
-        break;
-    }
-    case 5: {
-        uint8_t row = 0;
-        for (uint8_t k = 0; k < ap->vendor_ie_count && row < 3; k++) {
-            if (ap->vendor_ie_names[k])
-                det_rowf(row++, COLOR_SAFE, "IE: %s", ap->vendor_ie_names[k]);
-            else
-                det_rowf(row++, DETAILS_PAGE_FG,
-                         "IE: %02X:%02X:%02X",
-                         ap->vendor_ie_ouis[k][0],
-                         ap->vendor_ie_ouis[k][1],
-                         ap->vendor_ie_ouis[k][2]);
-        }
-        if (ap->wps_manufacturer[0]) {
+        y = display_draw_card_row(y, "Flags", fl[0] ? fl : "None",
+                                  UI_THEME_MUTED,
+                                  fl[0] ? UI_THEME_INK : UI_THEME_MUTED);
 
+        if (v)
+            y = display_draw_card_row(y, "Blocked", v->blocked ? "YES" : "No",
+                                      UI_THEME_MUTED,
+                                      v->blocked ? UI_THEME_AVOID : UI_THEME_SAFE);
+        break;
+    }
+
+    case 3: {
+        y = UI_CARD_TOP;
+        if (!v) {
+            display_draw_card_row(y, "", "The vetter has not run.",
+                                  UI_THEME_MUTED, UI_THEME_MUTED);
+            break;
+        }
+        static const char *check_name[6] = {
+            "SSID", "Blocklist", "Crypto", "LAA", "Twin", "Clone",
+        };
+        uint8_t alerts = 0;
+        for (uint8_t i = 0; i < 6; i++) {
+            const char *reason = vetter_check_reason(ap, v, i);
+            const bool  bad    = (v->check[i] == VETTER_ALERT);
+            const bool  warn   = (v->check[i] == VETTER_WARN);
+            if (bad) alerts++;
+            y = display_draw_card_row(y, check_name[i],
+                                      reason ? reason
+                                             : (bad ? "Alert" : warn ? "Warning" : "Pass"),
+                                      UI_THEME_MUTED,
+                                      bad  ? UI_THEME_AVOID
+                                    : warn ? UI_THEME_CAUTION : UI_THEME_SAFE);
+        }
+        if (!alerts)
+            display_draw_card_row(y, "", "All checks pass.",
+                                  UI_THEME_MUTED, UI_THEME_SAFE);
+        break;
+    }
+
+    case 4: {
+        y = UI_CARD_TOP;
+
+        snprintf(buf, sizeof(buf), "CDP %u, LLDP %u, DHCP %u  (%u/3 signals)",
+                 ap->cdp_count, ap->lldp_count, ap->dhcp_count,
+                 ap->l2l3_signal_count);
+        y = display_draw_card_row(y, "L2/L3", buf, UI_THEME_MUTED,
+                                  ap->l2l3_signal_count ? UI_THEME_SAFE
+                                                        : UI_THEME_MUTED);
+
+        if (ap->cdp_device_id[0])
+            y = display_draw_card_row(y, "CDP name", ap->cdp_device_id,
+                                      UI_THEME_MUTED, UI_THEME_SAFE);
+        if (ap->lldp_system_name[0])
+            y = display_draw_card_row(y, "LLDP", ap->lldp_system_name,
+                                      UI_THEME_MUTED, UI_THEME_SAFE);
+        if (ap->dhcp_vendor_class[0]) {
+
+            ssid_category_t dc = pii_classify(ap->dhcp_vendor_class);
+            y = display_draw_card_row(y, "DHCP", ap->dhcp_vendor_class,
+                                      UI_THEME_MUTED,
+                                      dc == SSID_CAT_OTHER ? UI_THEME_SAFE
+                                                           : display_pii_colour(dc));
+        }
+
+        for (uint8_t k = 0; k < ap->vendor_ie_count; k++) {
+            if (ap->vendor_ie_names[k]) {
+                y = display_draw_card_row(y, k ? "" : "Vendor IE",
+                                          ap->vendor_ie_names[k],
+                                          UI_THEME_MUTED, UI_THEME_INK);
+            } else {
+                snprintf(buf, sizeof(buf), "%02X:%02X:%02X",
+                         ap->vendor_ie_ouis[k][0], ap->vendor_ie_ouis[k][1],
+                         ap->vendor_ie_ouis[k][2]);
+                y = display_draw_card_row(y, k ? "" : "Vendor IE", buf,
+                                          UI_THEME_MUTED, UI_THEME_MUTED);
+            }
+        }
+
+        if (ap->wps_manufacturer[0]) {
             uint16_t wf = 0; uint8_t wc = 0;
             const char *resolved = eui_lookup_wps(ap->wps_manufacturer, &wf, &wc);
-            det_rowf(row++, COLOR_WHITE, "WPS: %s",
-                     resolved ? resolved : ap->wps_manufacturer);
+            y = display_draw_card_row(y, "WPS mfr",
+                                      resolved ? resolved : ap->wps_manufacturer,
+                                      UI_THEME_MUTED, UI_THEME_INK);
         }
-        det_rowf(4, DETAILS_PAGE_FG, "IE# %08lX",
-                 (unsigned long)ap->ie_pattern_hash);
+
+        snprintf(buf, sizeof(buf), "%08lX", (unsigned long)ap->ie_pattern_hash);
+        y = display_draw_card_row(y, "IE print", buf,
+                                  UI_THEME_MUTED, UI_THEME_MUTED);
         break;
     }
-    case 6: {
-        if (v) {
-            det_rowf(0, COLOR_WHITE,
-                     "ssid:%-3s bloc:%-3s cry:%-3s",
-                     v->check[0] == VETTER_PASS  ? "ok"  :
-                     v->check[0] == VETTER_WARN  ? "warn" : "AL!",
-                     v->check[1] == VETTER_PASS  ? "ok"  : "AL!",
-                     v->check[2] == VETTER_PASS  ? "ok"  :
-                     v->check[2] == VETTER_WARN  ? "warn" : "AL!");
-            det_rowf(1, COLOR_WHITE,
-                     "laa:%-3s twn:%-3s cln:%-3s",
-                     v->check[3] == VETTER_PASS  ? "ok"  :
-                     v->check[3] == VETTER_WARN  ? "warn" : "AL!",
-                     v->check[4] == VETTER_PASS  ? "ok"  : "AL!",
-                     v->check[5] == VETTER_PASS  ? "ok"  : "AL!");
-            det_rowf(2, v->blocked ? COLOR_DANGER : COLOR_SAFE,
-                     "blocked: %s", v->blocked ? "YES" : "no");
-        } else {
-            det_row(0, DETAILS_PAGE_FG, "Vetter not run.");
-        }
-        if (ap->karma_suspect)  det_row(3, COLOR_DANGER, "KARMA suspect.");
-        if (ap->deauth_flood || ap->pwnagotchi)
-            det_row(4, COLOR_DANGER, ap->pwnagotchi ? "PWNAGOTCHI tool." : "DEAUTH FLOOD.");
-        break;
-    }
-    case 7: {
-        if (!v) {
-            det_row(0, DETAILS_PAGE_FG, "Vetter not run.");
-            break;
-        }
-        uint8_t row = 0;
-        static const char *check_short[6] = {
-            "ssid", "bloc", "cryp", "laa", "twin", "cln",
-        };
-        for (uint8_t i = 0; i < 6 && row < 5; i++) {
-            const char *reason = vetter_check_reason(ap, v, i);
-            if (!reason) continue;
-            uint16_t color = (v->check[i] == VETTER_ALERT) ? COLOR_DANGER
-                                                            : COLOR_OK;
-            det_rowf(row++, color, "%s: %s", check_short[i], reason);
-        }
-        if (row == 0) det_row(0, COLOR_SAFE, "All checks PASS.");
-        break;
-    }
-    case 8: {
-        const char *s = v ? v->summary : "(no summary)";
-        if (!s || !s[0]) s = "(empty)";
-        det_row_wrap(0, 5, COLOR_WHITE, s);
-        break;
-    }
-    case 9: {
-        pdc_peer_t peers[4];
+
+    case 5: {
+        pdc_peer_t peers[6];
         uint8_t total = 0;
         uint8_t np = pdc_peers_of_mac(PDC_NODE_WIFI, ap->bssid,
-                                      peers, 4, &total);
+                                      peers, 6, &total);
         if (np == 0) {
-            det_row(0, DETAILS_PAGE_FG, "No cluster peers.");
-            det_row_wrap(2, 3, DETAILS_PAGE_FG,
-                         "No radio shares hardware evidence with this AP.");
+            y = display_draw_card_line(UI_CARD_TOP, "No cluster peers",
+                                       UI_THEME_MUTED);
+            display_draw_card_row(y, "", "No radio shares hardware evidence "
+                                         "with this AP.",
+                                  UI_THEME_MUTED, UI_THEME_MUTED);
             break;
         }
-        det_rowf(0, COLOR_SAFE, "Cluster: %u link%s", (unsigned)total,
+        snprintf(buf, sizeof(buf), "%u link%s", (unsigned)total,
                  total == 1 ? "" : "s");
-        for (uint8_t i = 0; i < np; i++) {
-            const pdc_peer_t *p = &peers[i];
-            char id[16];
+        y = display_draw_card_line(UI_CARD_TOP, buf, UI_THEME_SAFE);
 
-            if (p->kind == PDC_NODE_BLE && ble && p->idx < ble->count &&
-                ble->devices[p->idx].name[0]) {
-                snprintf(id, sizeof(id), "%.12s", ble->devices[p->idx].name);
+        for (uint8_t i = 0; i < np; i++) {
+            const pdc_peer_t *pe = &peers[i];
+            char id[20];
+            if (pe->kind == PDC_NODE_BLE && ble && pe->idx < ble->count &&
+                ble->devices[pe->idx].name[0]) {
+                snprintf(id, sizeof(id), "%.18s", ble->devices[pe->idx].name);
             } else {
                 snprintf(id, sizeof(id), "%02X:%02X:%02X",
-                         p->mac[3], p->mac[4], p->mac[5]);
+                         pe->mac[3], pe->mac[4], pe->mac[5]);
             }
-            det_rowf(1 + i, pdc_class_row_color(p->evclass), "%c %2u%% %-8s %s",
-                     p->kind == PDC_NODE_WIFI ? 'W' : 'B',
-                     (unsigned)p->confidence,
-                     pdc_evidence_short(p->evidence), id);
+            snprintf(buf, sizeof(buf), "%u%%  %s  %s",
+                     (unsigned)pe->confidence,
+                     pdc_evidence_short(pe->evidence), id);
+            y = display_draw_card_row(y,
+                                      pe->kind == PDC_NODE_WIFI ? "Wi-Fi" : "BLE",
+                                      buf, UI_THEME_MUTED,
+                                      pdc_class_row_color(pe->evclass));
         }
         break;
     }
-    case 10: {
+
+    case 6: {
+        const char *sm = v ? v->summary : "(no summary)";
+        if (!sm || !sm[0]) sm = "(empty)";
+        det_row_wrap(0, 5, DETAILS_FG, sm);
+        break;
+    }
+
+    default: {
         char note[256];
-        wifi_todo_note(ap, note, sizeof(note),true);
+        wifi_todo_note(ap, note, sizeof(note), true);
         uint8_t tv = analyzer_threat_to_verdict(ap->threat_level);
         uint8_t row = det_row_wrap(0, 1, verdict_color(tv), lite_wifi_lead(tv));
         if (note[0] && row < 5)
@@ -1535,11 +2657,12 @@ uint8_t display_details_wifi_lite(const ap_score_t *ap,
 
     static const char *titles[] = { "ABOUT", "WHY?", "WHAT TO DO" };
 
-    display_details_chrome_footer(titles[p], p, TOTAL, "[1] page  [2] next");
+    display_details_chrome_actions(titles[p], p, TOTAL, "page", "next");
 
     switch (p) {
     case 0: {
-        uint8_t row = det_row_wrap(0, 2, COLOR_WHITE, ap->ssid);
+
+        uint8_t row = det_row_wrap(0, 2, DETAILS_FG, ap->ssid);
 
         if (row < 3) {
             char kind[64];
@@ -1547,7 +2670,8 @@ uint8_t display_details_wifi_lite(const ap_score_t *ap,
             row += det_row_wrap(row, (uint8_t)(3 - row), DETAILS_PAGE_FG, kind);
         }
 
-        display_blit_verdict(47, analyzer_threat_to_verdict(ap->threat_level));
+        display_blit_verdict(DETAILS_BADGE_Y,
+                             analyzer_threat_to_verdict(ap->threat_level));
         break;
     }
     case 1: {
@@ -1557,7 +2681,7 @@ uint8_t display_details_wifi_lite(const ap_score_t *ap,
         if (n >= 1) {
 
             uint8_t cap = (n >= 2) ? 2 : 5;
-            row += det_row_wrap(row, cap, COLOR_WHITE, lines[0]);
+            row += det_row_wrap(row, cap, DETAILS_FG, lines[0]);
         }
         if (n >= 2 && row < 5) {
             if (row < 4) row++;
@@ -1598,293 +2722,359 @@ uint8_t display_details_ble_adv(const ble_device_t *d,
                                 const ap_score_t *scores, uint16_t count,
                                 uint8_t page_idx)
 {
-
-    const uint8_t TOTAL = (d && d->has_rid) ? 11 : 10;
+    const uint8_t TOTAL = (d && d->has_rid) ? 8 : 7;
     if (!d) { display_details_chrome("BLE", 0, TOTAL); return TOTAL; }
     uint8_t p = page_idx % TOTAL;
 
     static const char *titles[] = {
-        "BLE ID", "BT IDs", "CATALOG",
-        "APPLE/MS/FP", "UUIDS", "SIGNAL", "SCORE", "EVIDENCE", "LINK",
-        "WHAT TO DO", "DRONE",
+        "BLE IDENTITY", "MATCHES", "SIGNAL", "SCORE",
+        "EVIDENCE", "CLUSTER", "WHAT TO DO", "DRONE",
     };
-    display_details_chrome_footer(titles[p], p, TOTAL, "[1] more  [2] next");
+    display_details_chrome_actions(titles[p], p, TOTAL, "more", "next");
+
+    char buf[80];
+    int y;
 
     switch (p) {
+
     case 0: {
-        uint8_t row = 0;
+
+        y = display_draw_card_line(UI_CARD_TOP,
+                                   d->name[0] ? d->name : "(no name)",
+                                   d->name[0] ? threat_color(d->threat_level)
+                                              : UI_THEME_MUTED);
+
         if (d->name[0]) {
-            char namebuf[64];
-            snprintf(namebuf, sizeof(namebuf), "\"%.60s\"", d->name);
-            row = det_row_wrap(0, 2, COLOR_WHITE, namebuf);
-        }
-        if (row < 5) {
-            det_rowf(row++, DETAILS_PAGE_FG,
-                     "%02X:%02X:%02X:%02X:%02X:%02X",
-                     d->addr[0],d->addr[1],d->addr[2],
-                     d->addr[3],d->addr[4],d->addr[5]);
-        }
-        if (row < 5) {
-            det_rowf(row++, d->vendor[0] ? COLOR_WHITE : COLOR_CAUTION,
-                     "%-6.6s %.24s",
-                     addr_subtype_str(d->addr_subtype),
-                     d->vendor[0] ? d->vendor : "Unknown");
+            ssid_category_t nc = pii_classify(d->name);
+            const char *note = pii_severity_note(nc);
+            if (note)
+                y = display_draw_card_row(y, "Name", note, UI_THEME_MUTED,
+                                          display_pii_colour(nc));
         }
 
-        if (row < 4) {
-            uint8_t eff_cls = ble_effective_class(d);
-            det_rowf(row++, class_color(eff_cls), "/%u %s [%c]",
-                     (unsigned)(d->mac_match_len ? d->mac_match_len : 24),
-                     eui_class_label(eff_cls),
-                     ble_class_conf_letter(d));
+        snprintf(buf, sizeof(buf), "%02X:%02X:%02X:%02X:%02X:%02X  %s",
+                 d->addr[0], d->addr[1], d->addr[2],
+                 d->addr[3], d->addr[4], d->addr[5],
+                 addr_subtype_str(d->addr_subtype));
+        y = display_draw_card_row(y, "Address", buf, UI_THEME_MUTED, UI_THEME_INK);
+
+        if (d->rot.verdict == BLE_ROT_NOTABLE || d->rot.verdict == BLE_ROT_CONCERN) {
+            snprintf(buf, sizeof(buf), "unchanged %u min",
+                     (unsigned)(d->rot.held_ms / 60000u));
+            y = display_draw_card_row(y, "Private?", buf, UI_THEME_MUTED,
+                                      d->rot.verdict == BLE_ROT_CONCERN
+                                          ? UI_THEME_CAUTION : UI_THEME_INK);
         }
-        if (row < 5) {
-            det_rowf(row, threat_color(d->threat_level),
-                     "rssi:%d dist:%udm",
-                     (int)d->rssi,
-                     (unsigned)(d->distance_dm == 0xFFFF ? 0 : d->distance_dm));
+
+        snprintf(buf, sizeof(buf), "%.48s  /%u",
+                 d->vendor[0] ? d->vendor : "Unknown",
+                 (unsigned)(d->mac_match_len ? d->mac_match_len : 24));
+        y = display_draw_card_row(y, "Vendor", buf, UI_THEME_MUTED,
+                                  d->vendor[0] ? UI_THEME_INK : UI_THEME_CAUTION);
+
+        uint8_t eff_cls = ble_effective_class(d);
+        snprintf(buf, sizeof(buf), "%s  [%c]",
+                 eui_class_label(eff_cls), ble_class_conf_letter(d));
+        y = display_draw_card_row(y, "Class", buf, UI_THEME_MUTED,
+                                  class_color(eff_cls));
+
+        if (d->company_name[0] || d->mfg_company_id) {
+            snprintf(buf, sizeof(buf), "0x%04X  %.40s",
+                     (unsigned)d->mfg_company_id,
+                     d->company_name[0] ? d->company_name : "");
+            y = display_draw_card_row(y, "Company", buf,
+                                      UI_THEME_MUTED, UI_THEME_INK);
         }
+
+        snprintf(buf, sizeof(buf), "%02X %02X", d->mfg_payload[0], d->mfg_payload[1]);
+        y = display_draw_card_row(y, "Payload", buf, UI_THEME_MUTED, UI_THEME_MUTED);
+
+        snprintf(buf, sizeof(buf), "%u x 16-bit, %u x 32-bit, %u x 128-bit",
+                 d->num_uuids16, d->num_uuids32, d->num_uuids128);
+        y = display_draw_card_row(y, "UUIDs", buf, UI_THEME_MUTED, UI_THEME_MUTED);
+
+        y = display_draw_card_row(y, "Scannable", d->scannable ? "Yes" : "No",
+                                  UI_THEME_MUTED, UI_THEME_MUTED);
         break;
     }
+
     case 1: {
-        det_rowf(0, COLOR_WHITE, "cid: 0x%04X",
-                 (unsigned)d->mfg_company_id);
-        uint8_t row = 1;
-        if (d->company_name[0]) {
-            row = 1 + det_row_wrap(1, 2, DETAILS_PAGE_FG, d->company_name);
-        }
-        if (row < 5) {
-            det_rowf(row++, DETAILS_PAGE_FG, "pl: %02X %02X",
-                     d->mfg_payload[0], d->mfg_payload[1]);
-        }
-        if (row < 5) {
-            det_rowf(row++, DETAILS_PAGE_FG, "u16:%u u32:%u u128:%u",
-                     d->num_uuids16, d->num_uuids32, d->num_uuids128);
-        }
-        if (row < 5) {
-            det_rowf(row, DETAILS_PAGE_FG, "scannable: %s",
-                     d->scannable ? "Y" : "N");
-        }
-        break;
-    }
-    case 2: {
-        if (d->mfg_rule_name) {
-            det_row(0, COLOR_SAFE, "rule:");
-            uint8_t r = det_row_wrap(1, 2, COLOR_WHITE, d->mfg_rule_name);
-            uint8_t next = 1 + r;
-            if (next < 5) {
-                det_rowf(next++, class_color(d->mfg_rule_class), "class: %s",
-                         eui_class_label(d->mfg_rule_class));
-            }
-            if (next < 5) {
-                det_rowf(next, DETAILS_PAGE_FG, "subtype: 0x%02X",
-                         d->mfg_rule_subtype);
-            }
-        } else {
-            det_row(0, DETAILS_PAGE_FG, "No catalog rule match.");
-        }
-        break;
-    }
-    case 3: {
-        uint8_t row = 0;
-        if (d->apple_subtype_name) {
+        y = UI_CARD_TOP;
+        int before = y;
 
+        if (d->mfg_rule_name) {
+            y = display_draw_card_row(y, "Catalog", d->mfg_rule_name,
+                                      UI_THEME_MUTED, UI_THEME_SAFE);
+
+            snprintf(buf, sizeof(buf), "%s, subtype 0x%02X",
+                     eui_class_label(d->mfg_rule_class), d->mfg_rule_subtype);
+            y = display_draw_card_row(y, "Rule", buf, UI_THEME_MUTED,
+                                      class_color(d->mfg_rule_class));
+        }
+
+        if (d->apple_subtype_name) {
             const char *label = (d->mfg_rule_name && d->mfg_company_id == 0x004C)
                               ? d->mfg_rule_name : d->apple_subtype_name;
-            det_rowf(row++, COLOR_WHITE, "Apple 0x%02X:", d->apple_subtype);
-            det_rowf(row++, DETAILS_PAGE_FG, "%.32s", label);
+            snprintf(buf, sizeof(buf), "0x%02X  %.48s",
+                     d->apple_subtype, label);
+            y = display_draw_card_row(y, "Apple", buf, UI_THEME_MUTED, UI_THEME_INK);
 
             const char *state_lbl = NULL;
-            if (d->apple_subtype == 0x10) {
+            if (d->apple_subtype == 0x10)
                 state_lbl = apple_nearby_state_label(d->apple_state);
-            } else if (d->apple_subtype == 0x12) {
+            else if (d->apple_subtype == 0x12)
                 state_lbl = apple_airtag_state_label(d->apple_state,
                                                      d->mfg_payload[1]);
-            }
-            if (state_lbl && state_lbl[0] && row < 5) {
-                det_rowf(row++, COLOR_OK, "st: %.26s", state_lbl);
-            }
-            if (d->apple_evidence[0] && row < 5) {
-                det_rowf(row++, DETAILS_PAGE_FG, "ev: %.26s", d->apple_evidence);
-            }
+            if (state_lbl && state_lbl[0])
+                y = display_draw_card_row(y, "State", state_lbl,
+                                          UI_THEME_MUTED, UI_THEME_OK);
+            if (d->apple_evidence[0])
+                y = display_draw_card_row(y, "Evidence", d->apple_evidence,
+                                          UI_THEME_MUTED, UI_THEME_MUTED);
         }
-        if (d->ms_subtype_name && row < 5) {
-            det_rowf(row++, COLOR_WHITE, "MS: %.30s", d->ms_subtype_name);
+
+        if (d->ms_subtype_name)
+            y = display_draw_card_row(y, "Microsoft", d->ms_subtype_name,
+                                      UI_THEME_MUTED, UI_THEME_INK);
+
+        if (d->fastpair_name) {
+            snprintf(buf, sizeof(buf), "0x%06lX  %.44s",
+                     (unsigned long)d->fastpair_model_id, d->fastpair_name);
+            y = display_draw_card_row(y, "Fast Pair", buf,
+                                      UI_THEME_MUTED, UI_THEME_INK);
         }
-        if (d->fastpair_name && row < 5) {
-            det_rowf(row++, COLOR_WHITE, "FP 0x%06lX:",
-                     (unsigned long)d->fastpair_model_id);
-            if (row < 5)
-                det_rowf(row++, DETAILS_PAGE_FG, "%.32s", d->fastpair_name);
+
+        if (d->svc.kind != SVC_DATA_NONE) {
+            snprintf(buf, sizeof(buf), "%s  0x%04X",
+                     svc_data_kind_name(d->svc.kind), (unsigned)d->svc.uuid);
+            y = display_draw_card_row(y, "Service", buf, UI_THEME_MUTED,
+                                      d->svc.kind == SVC_DATA_UNKNOWN
+                                          ? UI_THEME_MUTED : UI_THEME_INK);
+
+            if (d->svc.pairing_known)
+                y = display_draw_card_row(y, "Paired",
+                                          d->svc.paired ? "Yes - to an account"
+                                                        : "No - in pairing mode",
+                                          UI_THEME_MUTED,
+                                          d->svc.paired ? UI_THEME_CAUTION
+                                                        : UI_THEME_MUTED);
+
+            if (d->svc.ephemeral_id)
+                y = display_draw_card_row(y, "Identifier", "rotates by design",
+                                          UI_THEME_MUTED, UI_THEME_SAFE);
         }
-        if (!d->apple_subtype_name && !d->ms_subtype_name && !d->fastpair_name)
-            det_row(0, DETAILS_PAGE_FG, "No subtype / Fast Pair.");
+
+        if (d->uuid32_name)
+            y = display_draw_card_row(y, "UUID 32", d->uuid32_name,
+                                      UI_THEME_MUTED, UI_THEME_INK);
+        if (d->uuid128_name)
+            y = display_draw_card_row(y, "UUID 128", d->uuid128_name,
+                                      UI_THEME_MUTED, UI_THEME_INK);
+        if (d->name_rule_name)
+            y = display_draw_card_row(y, "Name rule", d->name_rule_name,
+                                      UI_THEME_MUTED, UI_THEME_OK);
+
+        if (y == before)
+            display_draw_card_row(y, "", "Nothing matched this device.",
+                                  UI_THEME_MUTED, UI_THEME_MUTED);
         break;
     }
-    case 4: {
-        uint8_t row = 0;
-        if (d->uuid32_name && row < 5) {
-            det_rowf(row++, COLOR_WHITE, "u32: %.30s", d->uuid32_name);
-        }
-        if (d->uuid128_name && row < 5) {
-            det_row(row++, COLOR_WHITE, "u128:");
-            if (row < 5) {
-                row += det_row_wrap(row, 2, DETAILS_PAGE_FG, d->uuid128_name);
-            }
-        }
-        if (d->name_rule_name && row < 5) {
-            det_row(row++, COLOR_OK, "name rule:");
-            if (row < 5) {
-                row += det_row_wrap(row, 2, DETAILS_PAGE_FG, d->name_rule_name);
-            }
-        }
-        if (row == 0) det_row(0, DETAILS_PAGE_FG, "No UUID / name match.");
-        break;
-    }
-    case 5: {
-        det_rowf(0, rssi_color(d->rssi), "rssi:  %d dBm", (int)d->rssi);
-        det_rowf(1, COLOR_WHITE, "txpwr: %d",
+
+    case 2:
+        y = UI_CARD_TOP;
+
+        snprintf(buf, sizeof(buf), "%d dBm", (int)d->rssi);
+        y = display_draw_card_row(y, "RSSI", buf, UI_THEME_MUTED,
+                                  rssi_color(d->rssi));
+
+        snprintf(buf, sizeof(buf), "%d",
                  d->tx_power == 127 ? -59 : (int)d->tx_power);
-        det_rowf(2, COLOR_WHITE, "dist:  %u dm (%s)",
+        y = display_draw_card_row(y, "TX power", buf, UI_THEME_MUTED, UI_THEME_INK);
+
+        snprintf(buf, sizeof(buf), "%u dm  (%s)",
                  (unsigned)(d->distance_dm == 0xFFFF ? 0 : d->distance_dm),
                  ble_proximity_label(d->distance_dm));
-        const char *phy = (d->prim_phy == 1) ? "1M"
-                        : (d->prim_phy == 2) ? "2M"
-                        : (d->prim_phy == 3) ? "Coded"
-                        : "?";
-        uint16_t phy_col = (d->prim_phy == 3) ? COLOR_OK : COLOR_WHITE;
-        det_rowf(3, phy_col, "phy:   %s", phy);
-        if (d->is_airtag) det_row(4, COLOR_OK, "is_airtag: YES");
+        y = display_draw_card_row(y, "Distance", buf, UI_THEME_MUTED, UI_THEME_INK);
+
+        y = display_draw_card_row(y, "PHY",
+                (d->prim_phy == 1) ? "1M"
+              : (d->prim_phy == 2) ? "2M"
+              : (d->prim_phy == 3) ? "Coded" : "Unknown",
+                UI_THEME_MUTED,
+                (d->prim_phy == 3) ? UI_THEME_OK : UI_THEME_INK);
+
+        if (d->is_airtag)
+            y = display_draw_card_row(y, "AirTag", "Yes",
+                                      UI_THEME_MUTED, UI_THEME_OK);
         break;
-    }
-    case 6: {
+
+    case 3: {
+        y = display_draw_card_line(UI_CARD_TOP, threat_word(d->threat_level),
+                                   threat_color(d->threat_level));
+
         uint16_t t = d->trust_q88 ? d->trust_q88 : 256;
-        uint16_t t_int  = t >> 8;
-        uint16_t t_frac = ((t & 0xFF) * 100) >> 8;
-        det_rowf(0, COLOR_WHITE,
-                 "base:%u  trust:%u.%02u",
-                 d->base_quality, (unsigned)t_int, (unsigned)t_frac);
-        det_rowf(1, COLOR_WHITE,
-                 "ident:%u  conf:%u",
+        snprintf(buf, sizeof(buf), "%u, trust x%u.%02u",
+                 d->base_quality, (unsigned)(t >> 8),
+                 (unsigned)(((t & 0xFF) * 100) >> 8));
+        y = display_draw_card_row(y, "Base", buf, UI_THEME_MUTED, UI_THEME_INK);
+
+        snprintf(buf, sizeof(buf), "%u/100, confidence %u",
                  d->identity_score, d->identity_conf);
-        det_rowf(2, threat_color(d->threat_level), "threat: %s",
-                 threat_word(d->threat_level));
+        y = display_draw_card_row(y, "Identity", buf, UI_THEME_MUTED,
+                                  score_color(d->identity_score));
+
+        char fl[64];
         uint16_t combined = d->eui_flags | d->bt_company_flags |
                             d->mfg_rule_flags | d->uuid128_flags |
                             d->name_rule_flags;
-        char fl[64];
+        if (!eui_flags_to_str(combined, fl, sizeof(fl))) fl[0] = '\0';
+        y = display_draw_card_row(y, "Flags", fl[0] ? fl : "None",
+                                  UI_THEME_MUTED,
+                                  fl[0] ? UI_THEME_INK : UI_THEME_MUTED);
 
-        if (eui_flags_to_str(combined, fl, sizeof(fl)))
-            det_rowf(3, DETAILS_PAGE_FG, "flags: %s", fl);
-        det_rowf(4, DETAILS_PAGE_FG, "cls:%c vnd:%c src:%s",
+        snprintf(buf, sizeof(buf), "class %c, vendor %c, from %s",
                  ble_class_conf_letter(d), ble_vendor_conf_letter(d),
                  ble_class_source_label(d->class_source));
+        y = display_draw_card_row(y, "Sources", buf,
+                                  UI_THEME_MUTED, UI_THEME_MUTED);
         break;
     }
-    case 7: {
+
+    case 4: {
         ble_evidence_t ev[12];
         uint8_t ne = ble_score_trail(d, ev, 12);
-        if (ne == 0) { det_row(0, COLOR_SAFE, "No scored signals."); break; }
-
-        uint8_t shown = ne > 5 ? 4 : ne;
-        for (uint8_t i = 0; i < shown; i++) {
-            char line[40];
-            uint16_t col;
-            if (ev[i].kind == BLE_EV_TRUST) {
-
-                unsigned mi = ((unsigned)ev[i].delta >> 8) & 0x0F;
-                unsigned mf = (((unsigned)ev[i].delta & 0xFF) * 100) >> 8;
-                snprintf(line, sizeof(line), "x%u.%02u %.18s",
-                         mi, mf, ev[i].label);
-                col = COLOR_OK;
-            } else {
-                snprintf(line, sizeof(line), "%+d %.18s",
-                         (int)ev[i].delta, ev[i].label);
-                col = (ev[i].kind == BLE_EV_PENALTY) ? COLOR_DANGER : COLOR_WHITE;
-            }
-            det_row(i, col, line);
-        }
-        if (ne > 5)
-            det_rowf(4, DETAILS_PAGE_FG, "+%u more", (unsigned)(ne - 4));
-        break;
-    }
-    case 8: {
-        pdc_peer_t peers[4];
-        uint8_t total = 0;
-        uint8_t np = pdc_peers_of_mac(PDC_NODE_BLE, d->addr,
-                                      peers, 4, &total);
-        if (np == 0) {
-            det_row(0, DETAILS_PAGE_FG, "No cluster peers.");
-            det_row_wrap(2, 3, DETAILS_PAGE_FG,
-                         "No radio shares hardware evidence with this device.");
+        y = UI_CARD_TOP;
+        if (ne == 0) {
+            display_draw_card_row(y, "", "No scored signals.",
+                                  UI_THEME_MUTED, UI_THEME_SAFE);
             break;
         }
-        det_rowf(0, COLOR_SAFE, "Cluster: %u link%s", (unsigned)total,
-                 total == 1 ? "" : "s");
-        for (uint8_t i = 0; i < np; i++) {
-            const pdc_peer_t *p = &peers[i];
-            char id[16];
 
-            if (p->kind == PDC_NODE_WIFI && scores && p->idx < count &&
-                scores[p->idx].ssid[0] &&
-                strcmp(scores[p->idx].ssid, "<hidden>") != 0) {
-                snprintf(id, sizeof(id), "%.12s", scores[p->idx].ssid);
+        uint8_t shown = 0;
+        for (uint8_t i = 0; i < ne; i++) {
+            char amount[12];
+            uint16_t col;
+            if (ev[i].kind == BLE_EV_TRUST) {
+                snprintf(amount, sizeof(amount), "x%u.%02u",
+                         ((unsigned)ev[i].delta >> 8) & 0x0F,
+                         (((unsigned)ev[i].delta & 0xFF) * 100) >> 8);
+                col = UI_THEME_OK;
             } else {
-                snprintf(id, sizeof(id), "%02X:%02X:%02X",
-                         p->mac[3], p->mac[4], p->mac[5]);
+                snprintf(amount, sizeof(amount), "%+d", (int)ev[i].delta);
+                col = (ev[i].kind == BLE_EV_PENALTY) ? UI_THEME_AVOID
+                                                     : UI_THEME_INK;
             }
-            det_rowf(1 + i, pdc_class_row_color(p->evclass), "%c %2u%% %-8s %s",
-                     p->kind == PDC_NODE_WIFI ? 'W' : 'B',
-                     (unsigned)p->confidence,
-                     pdc_evidence_short(p->evidence), id);
+            if (display_card_overflowed()) break;
+            y = display_draw_card_row(y, amount, ev[i].label, col, UI_THEME_INK);
+            if (display_card_overflowed()) break;
+            shown++;
+        }
+
+        if (shown < ne) {
+            snprintf(buf, sizeof(buf), "%u more not shown", (unsigned)(ne - shown));
+            display_draw_string_fine(UI_PX(UI_WIN_X),
+                                     UI_CARD_BOTTOM - UI_FINE_ROW_H,
+                                     buf, UI_THEME_CAUTION, UI_THEME_BG, false);
         }
         break;
     }
-    case 9: {
+
+    case 5: {
+        pdc_peer_t peers[6];
+        uint8_t total = 0;
+        uint8_t np = pdc_peers_of_mac(PDC_NODE_BLE, d->addr, peers, 6, &total);
+        if (np == 0) {
+            y = display_draw_card_line(UI_CARD_TOP, "No cluster peers",
+                                       UI_THEME_MUTED);
+            display_draw_card_row(y, "", "No radio shares hardware evidence "
+                                         "with this device.",
+                                  UI_THEME_MUTED, UI_THEME_MUTED);
+            break;
+        }
+        snprintf(buf, sizeof(buf), "%u link%s", (unsigned)total,
+                 total == 1 ? "" : "s");
+        y = display_draw_card_line(UI_CARD_TOP, buf, UI_THEME_SAFE);
+
+        for (uint8_t i = 0; i < np; i++) {
+            const pdc_peer_t *pe = &peers[i];
+            char id[24];
+            if (pe->kind == PDC_NODE_WIFI && scores && pe->idx < count &&
+                scores[pe->idx].ssid[0] &&
+                strcmp(scores[pe->idx].ssid, "<hidden>") != 0) {
+                snprintf(id, sizeof(id), "%.22s", scores[pe->idx].ssid);
+            } else {
+                snprintf(id, sizeof(id), "%02X:%02X:%02X",
+                         pe->mac[3], pe->mac[4], pe->mac[5]);
+            }
+            snprintf(buf, sizeof(buf), "%u%%  %s  %s",
+                     (unsigned)pe->confidence,
+                     pdc_evidence_short(pe->evidence), id);
+            y = display_draw_card_row(y,
+                                      pe->kind == PDC_NODE_WIFI ? "Wi-Fi" : "BLE",
+                                      buf, UI_THEME_MUTED,
+                                      pdc_class_row_color(pe->evclass));
+        }
+        break;
+    }
+
+    case 6: {
         uint8_t cls = ble_effective_class_certain(d);
         char note[256];
-        ble_todo_note(d, cls, note, sizeof(note),true);
+        ble_todo_note(d, cls, note, sizeof(note), true);
         uint8_t row = det_row_wrap(0, 1, threat_color(d->threat_level),
                                    lite_ble_lead(cls));
         if (note[0] && row < 5)
             det_row_wrap(row, (uint8_t)(5 - row), DETAILS_PAGE_FG, note);
         break;
     }
-    case 10: {
+
+    default: {
         const drone_rid_t *r = &d->drone;
-        det_rowf(0, COLOR_OK, "%s [%s]",
-                 drone_ua_type_label(r->ua_type), drone_rid_bearer_label(r->bearer));
+        snprintf(buf, sizeof(buf), "%s [%s]",
+                 drone_ua_type_label(r->ua_type),
+                 drone_rid_bearer_label(r->bearer));
+        y = display_draw_card_line(UI_CARD_TOP, buf, UI_THEME_OK);
+
         const char *make = NULL;
         if (r->mfr_code[0]) {
             uint16_t mf = 0; uint8_t mc = 0;
             make = eui_lookup_drone_mfr(r->mfr_code, &mf, &mc);
         }
-        if (make)
-            det_rowf(1, COLOR_WHITE, "%.12s ID:%.10s", make, r->id);
-        else
-            det_rowf(1, COLOR_WHITE, "ID:%.17s", r->id[0] ? r->id : "(none)");
-        if (r->msg_mask & DRONE_RID_MSG_LOCATION) {
+        snprintf(buf, sizeof(buf), "%s%s%.32s",
+                 make ? make : "", make ? "  " : "",
+                 r->id[0] ? r->id : "(none)");
+        y = display_draw_card_row(y, "ID", buf, UI_THEME_MUTED, UI_THEME_INK);
 
+        if (r->msg_mask & DRONE_RID_MSG_LOCATION) {
             long alat = r->lat < 0 ? -(long)r->lat : r->lat;
             long alon = r->lon < 0 ? -(long)r->lon : r->lon;
-            det_rowf(2, DETAILS_PAGE_FG, "drn %s%ld.%04ld,%s%ld.%04ld",
+            snprintf(buf, sizeof(buf), "%s%ld.%04ld, %s%ld.%04ld",
                      r->lat < 0 ? "-" : "", alat / 10000000, (alat % 10000000) / 1000,
                      r->lon < 0 ? "-" : "", alon / 10000000, (alon % 10000000) / 1000);
+            y = display_draw_card_row(y, "Position", buf,
+                                      UI_THEME_MUTED, UI_THEME_INK);
         } else {
-            det_row(2, DETAILS_PAGE_FG, "drn pos: not given");
+            y = display_draw_card_row(y, "Position", "Not given",
+                                      UI_THEME_MUTED, UI_THEME_MUTED);
         }
+
         int sep = drone_op_separation_m(r);
-        if (sep >= 0)
-            det_rowf(3, COLOR_OK, "pilot ~%dm away", sep);
-        else if (r->has_op_loc)
-            det_row(3, COLOR_OK, "pilot located");
-        else
-            det_row(3, COLOR_CAUTION, "pilot: not given");
-        det_rowf(4, DETAILS_PAGE_FG, "alt %dm  auth %s",
-                 (int)r->alt_m, r->auth_present ? "Y" : "N");
+        if (sep >= 0)      snprintf(buf, sizeof(buf), "About %d m away", sep);
+        else if (r->has_op_loc) snprintf(buf, sizeof(buf), "Located");
+        else               snprintf(buf, sizeof(buf), "Not given");
+        y = display_draw_card_row(y, "Pilot", buf, UI_THEME_MUTED,
+                                  (sep >= 0 || r->has_op_loc) ? UI_THEME_OK
+                                                              : UI_THEME_CAUTION);
+
+        snprintf(buf, sizeof(buf), "%d m", (int)r->alt_m);
+        y = display_draw_card_row(y, "Altitude", buf, UI_THEME_MUTED, UI_THEME_INK);
+        y = display_draw_card_row(y, "Auth", r->auth_present ? "Present" : "None",
+                                  UI_THEME_MUTED, UI_THEME_MUTED);
         break;
     }
     }
+
+    if (p != 4) display_card_overflow_note();
     return TOTAL;
 }
 
@@ -1962,21 +3152,22 @@ uint8_t display_details_ble_lite(const ble_device_t *d, uint8_t page_idx)
 
     static const char *titles[] = { "DEVICE", "CONCERN?", "WHAT TO DO" };
 
-    display_details_chrome_footer(titles[p], p, TOTAL, "[1] page  [2] next");
+    display_details_chrome_actions(titles[p], p, TOTAL, "page", "next");
 
     uint8_t cls = ble_effective_class_certain(d);
 
     switch (p) {
     case 0: {
-        det_rowf(0, COLOR_WHITE, "%.32s",
-                 d->name[0] ? d->name :
-                 d->vendor[0] ? d->vendor : "Unknown device");
-        det_rowf(1, DETAILS_PAGE_FG, "type: %.28s",
-                 eui_class_label(cls));
-        if (d->vendor[0] && d->name[0])
-            det_rowf(2, DETAILS_PAGE_FG, "from %.30s", d->vendor);
 
-        display_blit_verdict(47, analyzer_threat_to_verdict(d->threat_level));
+        det_row(0, DETAILS_FG,
+                d->name[0] ? d->name :
+                d->vendor[0] ? d->vendor : "Unknown device");
+        det_kv(1, "Type", eui_class_label(cls), UI_THEME_MUTED);
+        if (d->vendor[0] && d->name[0])
+            det_kv(2, "Made by", d->vendor, UI_THEME_MUTED);
+
+        display_blit_verdict(DETAILS_BADGE_Y,
+                             analyzer_threat_to_verdict(d->threat_level));
         break;
     }
     case 1: {
@@ -1984,7 +3175,7 @@ uint8_t display_details_ble_lite(const ble_device_t *d, uint8_t page_idx)
         uint8_t n = ble_lite_reasons(d, lines);
         uint8_t row = 0;
         if (n >= 1) {
-            row += det_row_wrap(row, 2, COLOR_WHITE, lines[0]);
+            row += det_row_wrap(row, 2, DETAILS_FG, lines[0]);
         }
         if (n >= 2 && row < 5) {
             if (row < 4) row++;

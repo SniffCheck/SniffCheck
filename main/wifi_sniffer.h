@@ -1,5 +1,7 @@
 #pragma once
 
+#include "frame_parser.h"
+
 #include "esp_err.h"
 #include "wifi_scanner.h"
 #include "drone_rid.h"
@@ -47,6 +49,31 @@ typedef struct {
     const char *cdp_org_name;
     const char *lldp_org_name;
 
+    uint8_t  rsn_akm[RSN_SUITE_MAX];
+    uint8_t  rsn_akm_count;
+    uint8_t  rsn_akm_total;
+    uint8_t  rsn_pair[RSN_SUITE_MAX];
+    uint8_t  rsn_pair_count;
+    bool     has_wpa1;
+
+    char     dhcp_hostname[33];
+    char     dhcp_fqdn[65];
+    char     dhcp_domain[33];
+    char     dhcp_portal_uri[65];
+    bool     dhcp_has_domain_search;
+
+    bool     has_ht;
+    bool     has_vht;
+    bool     has_he;
+    bool     has_mobility_dom;
+    bool     has_interworking;
+    uint8_t  wifi_gen;
+    uint8_t  wifi_gen_conf;
+    uint8_t  bss_util;
+    uint16_t bss_stations;
+    uint8_t  dtim_period;
+    uint8_t  max_rate_mbps;
+
     char     wps_manufacturer[33];
     char     wps_model_name[33];
     char     country_code[3];
@@ -56,6 +83,13 @@ typedef struct {
 
     bool        has_rid;
     drone_rid_t drone;
+
+    bool     has_multiap;
+    uint8_t  multiap_ext;
+    uint8_t  multiap_profile;
+    bool     has_mesh_id;
+    char     mesh_id[33];
+    uint8_t  mesh_peerings;
 } sniffer_rec_t;
 
 typedef struct {
@@ -80,3 +114,6 @@ const sniffer_rec_t *wifi_sniffer_get(const uint8_t bssid[6]);
 uint16_t wifi_sniffer_bssid_count(void);
 
 const sniffer_rec_t *wifi_sniffer_at(uint16_t idx);
+
+void wifi_sniffer_assoc_counts(uint16_t *assoc, uint16_t *reassoc,
+                               uint16_t *roams);

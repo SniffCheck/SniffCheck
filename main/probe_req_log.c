@@ -21,98 +21,6 @@ static uint8_t  s_beacon_count;
 
 static inline void inc_capped(uint16_t *c);
 
-typedef struct {
-    const char     *token;
-    ssid_category_t cat;
-} pattern_t;
-
-static const pattern_t s_patterns[] = {
-
-    {"iphone",        SSID_CAT_PII},
-    {"ipad",          SSID_CAT_PII},
-    {"macbook",       SSID_CAT_PII},
-    {"galaxy",        SSID_CAT_PII},
-    {"-pixel",        SSID_CAT_PII},
-    {"_pixel",        SSID_CAT_PII},
-    {"-laptop",       SSID_CAT_PII},
-    {"_laptop",       SSID_CAT_PII},
-    {"-phone",        SSID_CAT_PII},
-    {"_phone",        SSID_CAT_PII},
-    {"-pc",           SSID_CAT_PII},
-    {"_pc",           SSID_CAT_PII},
-    {"'s ",           SSID_CAT_PII},
-    {"'s_",           SSID_CAT_PII},
-    {"-fitbit",       SSID_CAT_PII},
-
-    {"-corp",         SSID_CAT_CORPORATE},
-    {"_corp",         SSID_CAT_CORPORATE},
-    {"corp-",         SSID_CAT_CORPORATE},
-    {"-internal",     SSID_CAT_CORPORATE},
-    {"_internal",     SSID_CAT_CORPORATE},
-    {"office-",       SSID_CAT_CORPORATE},
-    {"google-",       SSID_CAT_CORPORATE},
-    {"-mfa",          SSID_CAT_CORPORATE},
-    {"-prod",         SSID_CAT_CORPORATE},
-
-    {"hilton",        SSID_CAT_HOTEL},
-    {"marriott",      SSID_CAT_HOTEL},
-    {"hyatt",         SSID_CAT_HOTEL},
-    {"westin",        SSID_CAT_HOTEL},
-    {"holiday inn",   SSID_CAT_HOTEL},
-    {"holidayinn",    SSID_CAT_HOTEL},
-    {"hampton",       SSID_CAT_HOTEL},
-    {"sheraton",      SSID_CAT_HOTEL},
-    {"ihg",           SSID_CAT_HOTEL},
-    {"radisson",      SSID_CAT_HOTEL},
-    {"hotel-",        SSID_CAT_HOTEL},
-    {"hotel_",        SSID_CAT_HOTEL},
-    {"_hotel",        SSID_CAT_HOTEL},
-
-    {"airport",       SSID_CAT_AIRPORT},
-    {"_aero",         SSID_CAT_AIRPORT},
-    {"boingo",        SSID_CAT_AIRPORT},
-    {"_lax",          SSID_CAT_AIRPORT},
-    {"_jfk",          SSID_CAT_AIRPORT},
-    {"_sfo",          SSID_CAT_AIRPORT},
-
-    {"xfinity",       SSID_CAT_ISP},
-    {"attwifi",       SSID_CAT_ISP},
-    {"eduroam",       SSID_CAT_ISP},
-    {"spectrum",      SSID_CAT_ISP},
-    {"comcast",       SSID_CAT_ISP},
-    {"verizon",       SSID_CAT_ISP},
-    {"cox-wifi",      SSID_CAT_ISP},
-    {"optimum-",      SSID_CAT_ISP},
-
-    {"guest",         SSID_CAT_GENERIC},
-    {"free wifi",     SSID_CAT_GENERIC},
-    {"free_wifi",     SSID_CAT_GENERIC},
-    {"public",        SSID_CAT_GENERIC},
-    {"visitor",       SSID_CAT_GENERIC},
-    {"hotspot",       SSID_CAT_GENERIC},
-    {"starbucks",     SSID_CAT_GENERIC},
-    {"mcdonalds",     SSID_CAT_GENERIC},
-    {"target_wifi",   SSID_CAT_GENERIC},
-    {"_open",         SSID_CAT_GENERIC},
-};
-#define N_PATTERNS (sizeof(s_patterns) / sizeof(s_patterns[0]))
-
-static bool ci_contains(const char *hay, const char *needle)
-{
-    if (!hay || !needle || !needle[0]) return false;
-    size_t nlen = strlen(needle);
-    for (const char *h = hay; *h; h++) {
-        size_t i = 0;
-        while (i < nlen && h[i] &&
-               (char)tolower((unsigned char)h[i]) ==
-               (char)tolower((unsigned char)needle[i])) {
-            i++;
-        }
-        if (i == nlen) return true;
-    }
-    return false;
-}
-
 void probe_req_log_init(void)
 {
     memset(&s_agg, 0, sizeof(s_agg));
@@ -212,7 +120,8 @@ static probe_req_log_entry_t *find_or_evict(const char *ssid,
     return &s_detail[victim];
 }
 
-void probe_req_log_observe(const char *ssid, const uint8_t src_mac[6])
+void probe_req_log_observe(const char *ssid, const uint8_t src_mac[6],
+                           const char *device_name)
 {
     inc_capped(&s_agg.total_probe_reqs);
 
@@ -224,13 +133,7 @@ void probe_req_log_observe(const char *ssid, const uint8_t src_mac[6])
         inc_capped(&s_agg.counts[SSID_CAT_HIDDEN]);
     } else {
         inc_capped(&s_agg.directed_probe_reqs);
-        cat = SSID_CAT_OTHER;
-        for (size_t i = 0; i < N_PATTERNS; i++) {
-            if (ci_contains(ssid, s_patterns[i].token)) {
-                cat = s_patterns[i].cat;
-                break;
-            }
-        }
+        cat = pii_classify(ssid);
         inc_capped(&s_agg.counts[cat]);
     }
 
@@ -253,6 +156,12 @@ void probe_req_log_observe(const char *ssid, const uint8_t src_mac[6])
     }
     e->last_seen_scan = s_scan_index;
     inc_capped(&e->hit_count);
+
+    if (device_name && device_name[0] && !e->device_name[0]) {
+        strncpy(e->device_name, device_name, sizeof(e->device_name) - 1);
+        e->device_name[sizeof(e->device_name) - 1] = '\0';
+        inc_capped(&s_agg.device_names);
+    }
 
     s_agg.detail_entries = 0;
     for (uint16_t i = 0; i < s_detail_count; i++) {
@@ -279,19 +188,4 @@ const probe_req_log_entry_t *probe_req_log_entry_at(uint16_t idx)
         seen++;
     }
     return NULL;
-}
-
-const char *ssid_category_label(ssid_category_t cat)
-{
-    switch (cat) {
-        case SSID_CAT_PII:       return "PII";
-        case SSID_CAT_CORPORATE: return "Corporate";
-        case SSID_CAT_HOTEL:     return "Hotel";
-        case SSID_CAT_AIRPORT:   return "Airport";
-        case SSID_CAT_ISP:       return "ISP";
-        case SSID_CAT_GENERIC:   return "OpenChain";
-        case SSID_CAT_HIDDEN:    return "Hidden";
-        case SSID_CAT_OTHER:     return "Other";
-        default:                 return "?";
-    }
 }

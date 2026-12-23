@@ -90,6 +90,21 @@ static uint8_t v2_base_quality(const ap_record_t *ap,
 
 static bool wifi_pmkid_exposed(const ap_record_t *ap);
 
+static bool akm_sets_differ(const sniffer_rec_t *a, const sniffer_rec_t *b)
+{
+    if (!a || !b) return false;
+    if (!a->rsn_akm_count || !b->rsn_akm_count) return false;
+    if (a->rsn_akm_count != b->rsn_akm_count) return true;
+
+    for (uint8_t i = 0; i < a->rsn_akm_count; i++) {
+        bool found = false;
+        for (uint8_t j = 0; j < b->rsn_akm_count && !found; j++)
+            if (a->rsn_akm[i] == b->rsn_akm[j]) found = true;
+        if (!found) return true;
+    }
+    return false;
+}
+
 static uint8_t v2_hygiene(const ap_record_t *ap, const sniffer_rec_t *sr)
 {
     uint8_t h = 0;
@@ -857,6 +872,7 @@ static void tier2_twin_adjust(ap_score_t *scores, uint16_t n)
                 scores[j].bssid, scores[j].ssid, scores[j].auth, scores[j].channel);
             if (si->has_rsn != sj->has_rsn)                        ev |= TWIN_EV_RSN_MISMATCH;
             else if (si->rsn_pmf_required != sj->rsn_pmf_required) ev |= TWIN_EV_PMF_MISMATCH;
+            if (akm_sets_differ(si, sj))                           ev |= TWIN_EV_AKM_MISMATCH;
             if (si->has_wps != sj->has_wps)                        ev |= TWIN_EV_WPS_MISMATCH;
             if (si->beacon_interval && sj->beacon_interval) {
                 uint16_t lo = si->beacon_interval < sj->beacon_interval
@@ -946,6 +962,7 @@ esp_err_t analyzer_run(const scan_results_t *results,
             s->has_wps          = sr->has_wps;
             s->has_rsn          = sr->has_rsn;
             s->rsn_pmf_required = sr->rsn_pmf_required;
+            s->rsn_pmf_capable  = sr->rsn_pmf_capable;
             s->beacon_interval  = sr->beacon_interval;
             s->vendor_ie_count  = sr->vendor_ie_count;
             memcpy(s->vendor_ie_ouis, sr->vendor_ie_ouis, sizeof(sr->vendor_ie_ouis));
@@ -1045,7 +1062,7 @@ esp_err_t analyzer_run(const scan_results_t *results,
                         0, true);
 
             ESP_LOGI(TAG,
-                "[113] sibling virtual BSSID: \"%s\" %02X:%02X:%02X:%02X:%02X:%02X ch%u"
+                "sibling virtual BSSID: \"%s\" %02X:%02X:%02X:%02X:%02X:%02X ch%u"
                 " <-> \"%s\" %02X:%02X:%02X:%02X:%02X:%02X ch%u (no twin evidence)",
                 scores[i].ssid, scores[i].bssid[0], scores[i].bssid[1], scores[i].bssid[2],
                 scores[i].bssid[3], scores[i].bssid[4], scores[i].bssid[5], scores[i].channel,

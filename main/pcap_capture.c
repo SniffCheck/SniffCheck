@@ -1,5 +1,6 @@
 
 #include "pcap_capture.h"
+#include "wifi_owner.h"
 
 #include <string.h>
 #include "freertos/FreeRTOS.h"
@@ -166,14 +167,14 @@ esp_err_t pcap_capture_run(const uint8_t *channels, uint8_t n,
     esp_wifi_set_promiscuous_rx_cb(cb);
 
     s_active = true;
-    esp_wifi_set_promiscuous(true);
+    wifi_owner_set_promiscuous(WIFI_OWNER_SCANNER, true);
 
     int64_t t0 = esp_timer_get_time();
     for (uint8_t i = 0; i < n && s_active; i++) {
 
         s_hop_ms      = (uint32_t)(esp_timer_get_time() / 1000);
         s_req_channel = channels[i];
-        esp_wifi_set_channel(channels[i], WIFI_SECOND_CHAN_NONE);
+        wifi_owner_set_channel(WIFI_OWNER_SCANNER, channels[i], WIFI_SECOND_CHAN_NONE);
 
         for (uint16_t e = 0; e < (uint16_t)(secs * 10) && s_active; e++)
             vTaskDelay(pdMS_TO_TICKS(100));
@@ -182,7 +183,7 @@ esp_err_t pcap_capture_run(const uint8_t *channels, uint8_t n,
     bool cap_hit  = !s_active;
     s_req_channel = 0;
     s_active      = false;
-    esp_wifi_set_promiscuous(false);
+    wifi_owner_set_promiscuous(WIFI_OWNER_SCANNER, false);
     esp_wifi_set_promiscuous_rx_cb(NULL);
 
     s_meta.duration_s = (uint32_t)((esp_timer_get_time() - t0) / 1000000);

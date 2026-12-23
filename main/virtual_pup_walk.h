@@ -19,12 +19,23 @@ typedef struct {
     uint16_t wifi_unique_bssid;
     uint16_t wifi_unique_ssid;
     uint16_t ble_unique_devices;
+
+    uint16_t dropped_wifi;
+    uint16_t dropped_ble;
+
     uint16_t threat_events;
     uint16_t safe_networks;
     uint16_t interesting_sniffs;
     uint16_t xp_awarded;
     char     mood[12];
 } pup_walk_summary_t;
+
+typedef struct {
+    void (*on_new_wifi)(const ap_score_t *ap, uint32_t walk_id);
+    void (*on_new_ble)(const ble_device_t *d, uint32_t walk_id);
+} pup_walk_sink_t;
+
+void virtual_pup_walk_set_sink(const pup_walk_sink_t *sink);
 
 void virtual_pup_walk_init(void);
 

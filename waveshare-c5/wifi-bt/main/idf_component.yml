@@ -1,0 +1,8 @@
+dependencies:
+  espressif/mdns:
+    version: ">=1.0.0"
+  espressif/qrcode:
+    version: ">=0.1.0"
+
+  waveshare/custom_io_expander_ch32v003: "^2.0.0"
+  waveshare/esp_lcd_touch_cst3530: "^1.0.0"

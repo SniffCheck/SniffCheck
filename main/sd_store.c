@@ -1,4 +1,5 @@
 #include "sd_store.h"
+#include "esp_attr.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -18,9 +19,12 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include "sc_profile.h"
+#include "sc_board.h"
+
 static const char *TAG = "sc_sd";
 
-#define SD_CS_PIN        23
+#define SD_CS_PIN        SC_PIN_SD_CS
 #define SD_SPI_CLOCK_HZ  (5 * 1000 * 1000)
 
 #define SD_MAX_WRITE_FAILS 4
@@ -665,7 +669,7 @@ static void meta_rename_locked(const char *old_id, const char *new_id,
     char path[128];
     snprintf(path, sizeof(path), SD_SESSIONS "/%s.meta", new_id);
 
-    static char line[SD_META_MAX];
+    static EXT_RAM_BSS_ATTR char line[SD_META_MAX];
     FILE *m = fopen(path, "r");
     if (!m) return;
     size_t r = fread(line, 1, sizeof(line) - 1, m);

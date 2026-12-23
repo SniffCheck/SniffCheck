@@ -61,6 +61,8 @@ typedef struct {
     bool     has_wps;
     bool     has_rsn;
     bool     rsn_pmf_required;
+
+    bool     rsn_pmf_capable;
     uint16_t beacon_interval;
     uint8_t  vendor_ie_ouis[4][3];
     uint8_t  vendor_ie_count;
@@ -156,6 +158,8 @@ typedef enum {
 #define TWIN_EV_WPS_MISMATCH             (1u << 13)
 #define TWIN_EV_BEACON_INTERVAL_CONFLICT (1u << 14)
 #define TWIN_EV_SAME_BEACON_INTERVAL     (1u << 15)
+
+#define TWIN_EV_AKM_MISMATCH             (1u << 16)
 
 typedef struct {
     uint8_t  target[6];

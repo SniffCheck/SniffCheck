@@ -1,4 +1,5 @@
 #include "wifi_sniffer.h"
+#include "wifi_owner.h"
 #include "frame_parser.h"
 #include "probe_req_log.h"
 #include "flock_detect.h"
@@ -158,6 +159,28 @@ static void parse_dhcp_payload(sniffer_rec_t *rec, const uint8_t *p, uint16_t le
                 }
             }
             break;
+
+        case 12:
+            if (!rec->dhcp_hostname[0])
+                copy_bounded(rec->dhcp_hostname, sizeof(rec->dhcp_hostname), v, ol);
+            break;
+        case 81:
+            if (!rec->dhcp_fqdn[0] && ol > 3)
+                copy_bounded(rec->dhcp_fqdn, sizeof(rec->dhcp_fqdn), v + 3,
+                             (uint8_t)(ol - 3));
+            break;
+        case 15:
+            if (!rec->dhcp_domain[0])
+                copy_bounded(rec->dhcp_domain, sizeof(rec->dhcp_domain), v, ol);
+            break;
+        case 114:
+            if (!rec->dhcp_portal_uri[0])
+                copy_bounded(rec->dhcp_portal_uri, sizeof(rec->dhcp_portal_uri), v, ol);
+            break;
+        case 119:
+
+            rec->dhcp_has_domain_search = true;
+            break;
         default: break;
         }
         pos += ol;
@@ -205,6 +228,16 @@ static void maybe_count_l2l3(sniffer_rec_t *rec, const uint8_t *p, uint16_t len,
     parse_dhcp_payload(rec, udp + 8, (uint16_t)(len - (llc_off + 8 + ihl + 8)));
 }
 
+static uint16_t s_assoc_n, s_reassoc_n, s_roam_n;
+
+void wifi_sniffer_assoc_counts(uint16_t *assoc, uint16_t *reassoc,
+                               uint16_t *roams)
+{
+    if (assoc)   *assoc   = s_assoc_n;
+    if (reassoc) *reassoc = s_reassoc_n;
+    if (roams)   *roams   = s_roam_n;
+}
+
 static sniffer_rec_t *find_or_alloc(const uint8_t bssid[6])
 {
     for (uint16_t i = 0; i < s_count; i++) {
@@ -215,6 +248,7 @@ static sniffer_rec_t *find_or_alloc(const uint8_t bssid[6])
         memset(r, 0, sizeof(*r));
         memcpy(r->bssid, bssid, 6);
         r->valid = true;
+        r->mesh_peerings = 0xFF;
         return r;
     }
     return NULL;
@@ -271,10 +305,14 @@ static void sniffer_cb(void *buf, wifi_promiscuous_pkt_type_t type)
     if (!frame_parse_mgmt(pkt->payload, len, &fr)) return;
 
     if (fr.type == MGMT_PROBE_REQ) {
-        probe_req_log_observe(fr.ssid, fr.bssid);
+
+        probe_req_log_observe(fr.ssid, fr.bssid,
+                              fr.wps_device_name[0] ? fr.wps_device_name
+                                                    : fr.p2p_device_name);
         flock_detect_observe_probe(fr.bssid, fr.ssid);
         seq_analyzer_observe_probe_req(fr.bssid, fr.seq_num);
-        ie_signature_observe_probe_req(fr.bssid, fr.ie_pattern_hash);
+
+        ie_signature_observe_probe_req(fr.bssid, fr.ie_order_hash);
 
         probe_frame_t pf = {
             .seq_num = fr.seq_num,
@@ -287,6 +325,30 @@ static void sniffer_cb(void *buf, wifi_promiscuous_pkt_type_t type)
         memcpy(pf.src_mac, fr.bssid, 6);
         strlcpy(pf.ssid, fr.ssid, sizeof(pf.ssid));
         probe_frame_ring_add(&pf);
+        return;
+    }
+
+    if (fr.type == MGMT_ASSOC_REQ || fr.type == MGMT_REASSOC_REQ) {
+        if (fr.type == MGMT_ASSOC_REQ) s_assoc_n++; else s_reassoc_n++;
+        if (fr.has_prev_ap) s_roam_n++;
+
+        probe_req_log_observe(fr.ssid, fr.bssid,
+                              fr.wps_device_name[0] ? fr.wps_device_name
+                                                    : fr.p2p_device_name);
+        seq_analyzer_observe_probe_req(fr.bssid, fr.seq_num);
+
+        ie_signature_observe_probe_req(fr.bssid, fr.ie_order_hash);
+
+        if (fr.has_prev_ap)
+            ESP_LOGD(TAG, "roam: %02X:%02X:%02X:%02X:%02X:%02X "
+                          "%02X:%02X:%02X:%02X:%02X:%02X -> "
+                          "%02X:%02X:%02X:%02X:%02X:%02X",
+                     fr.bssid[0], fr.bssid[1], fr.bssid[2],
+                     fr.bssid[3], fr.bssid[4], fr.bssid[5],
+                     fr.prev_ap[0], fr.prev_ap[1], fr.prev_ap[2],
+                     fr.prev_ap[3], fr.prev_ap[4], fr.prev_ap[5],
+                     fr.target_ap[0], fr.target_ap[1], fr.target_ap[2],
+                     fr.target_ap[3], fr.target_ap[4], fr.target_ap[5]);
         return;
     }
 
@@ -348,6 +410,28 @@ static void sniffer_cb(void *buf, wifi_promiscuous_pkt_type_t type)
         if (fr.has_wps)          rec->has_wps            = true;
         if (fr.rsn_malformed)    rec->rsn_malformed      = true;
 
+        rec->has_ht           |= fr.has_ht;
+        rec->has_vht          |= fr.has_vht;
+        rec->has_he           |= fr.has_he;
+        rec->has_mobility_dom |= fr.has_mobility_dom;
+        rec->has_interworking |= fr.has_interworking;
+        if (fr.likely_wifi_generation > rec->wifi_gen) {
+            rec->wifi_gen      = fr.likely_wifi_generation;
+            rec->wifi_gen_conf = fr.wifi_generation_conf;
+        }
+        if (fr.bss_util)      rec->bss_util      = fr.bss_util;
+        if (fr.bss_stations)  rec->bss_stations  = fr.bss_stations;
+        if (fr.dtim_period)   rec->dtim_period   = fr.dtim_period;
+        if (fr.max_rate_mbps > rec->max_rate_mbps)
+            rec->max_rate_mbps = fr.max_rate_mbps;
+
+        memcpy(rec->rsn_akm, fr.rsn_akm, sizeof(rec->rsn_akm));
+        rec->rsn_akm_count  = fr.rsn_akm_count;
+        rec->rsn_akm_total  = fr.rsn_akm_total;
+        memcpy(rec->rsn_pair, fr.rsn_pair, sizeof(rec->rsn_pair));
+        rec->rsn_pair_count = fr.rsn_pair_count;
+        if (fr.has_wpa1) rec->has_wpa1 = true;
+
         if (fr.wps_manufacturer[0] && !rec->wps_manufacturer[0])
             strlcpy(rec->wps_manufacturer, fr.wps_manufacturer, sizeof(rec->wps_manufacturer));
         if (fr.wps_model_name[0] && !rec->wps_model_name[0])
@@ -363,6 +447,17 @@ static void sniffer_cb(void *buf, wifi_promiscuous_pkt_type_t type)
         }
         if (fr.ie_pattern_hash && !rec->ie_pattern_hash)
             rec->ie_pattern_hash = fr.ie_pattern_hash;
+
+        if (fr.has_multiap) {
+            rec->has_multiap = true;
+            rec->multiap_ext |= fr.multiap_ext;
+            if (fr.multiap_profile) rec->multiap_profile = fr.multiap_profile;
+        }
+        if (fr.has_mesh_id && !rec->has_mesh_id) {
+            rec->has_mesh_id = true;
+            strlcpy(rec->mesh_id, fr.mesh_id, sizeof(rec->mesh_id));
+        }
+        if (fr.has_mesh_cfg) rec->mesh_peerings = (fr.mesh_cfg[5] >> 1) & 0x3F;
 
         rec->beacon_seen = true;
         rec->privacy     = fr.privacy;
@@ -423,7 +518,7 @@ esp_err_t wifi_sniffer_run(const scan_results_t *results, uint32_t dwell_ms, boo
     }
     esp_wifi_set_promiscuous_rx_cb(sniffer_cb);
     s_active = true;
-    esp_wifi_set_promiscuous(true);
+    wifi_owner_set_promiscuous(WIFI_OWNER_SCANNER, true);
 
     uint32_t total_ms = (uint32_t)n_ch * dwell_ms;
     uint32_t start_ms = (uint32_t)(esp_timer_get_time() / 1000);
@@ -434,13 +529,13 @@ esp_err_t wifi_sniffer_run(const scan_results_t *results, uint32_t dwell_ms, boo
 
         s_hop_ms = (uint32_t)(esp_timer_get_time() / 1000);
         s_req_channel = ch;
-        esp_wifi_set_channel(ch, WIFI_SECOND_CHAN_NONE);
+        wifi_owner_set_channel(WIFI_OWNER_SCANNER, ch, WIFI_SECOND_CHAN_NONE);
         vTaskDelay(pdMS_TO_TICKS(SNIFF_HOP_MS));
     }
 
     s_req_channel = 0;
     s_active = false;
-    esp_wifi_set_promiscuous(false);
+    wifi_owner_set_promiscuous(WIFI_OWNER_SCANNER, false);
     esp_wifi_set_promiscuous_rx_cb(NULL);
 
     for (uint16_t i = 0; i < s_count; i++) {
@@ -491,13 +586,13 @@ esp_err_t wifi_sniffer_sta_window(uint8_t channel, uint32_t ms)
     esp_wifi_set_promiscuous_filter(&filt);
     esp_wifi_set_promiscuous_rx_cb(sta_window_cb);
     s_active = true;
-    esp_wifi_set_promiscuous(true);
-    esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
+    wifi_owner_set_promiscuous(WIFI_OWNER_SCANNER, true);
+    wifi_owner_set_channel(WIFI_OWNER_SCANNER, channel, WIFI_SECOND_CHAN_NONE);
 
     vTaskDelay(pdMS_TO_TICKS(ms));
 
     s_active = false;
-    esp_wifi_set_promiscuous(false);
+    wifi_owner_set_promiscuous(WIFI_OWNER_SCANNER, false);
     esp_wifi_set_promiscuous_rx_cb(NULL);
 
     sta_tracker_finalize();

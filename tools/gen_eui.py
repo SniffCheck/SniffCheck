@@ -24,6 +24,7 @@ Sections (kind → identifier):
   11 BT UUID16           std 12 B   SIG member/service/sdo_uuids.yaml
   12 BT UUID32           std 12 B   data/uuid32.yaml          (Step 4)
   13 BT UUID128          uuid 24 B  data/uuid128.yaml         (Step 4)
+  14 BT Appearance       std 12 B   SIG core/appearance_values.yaml
   20 Mfg-data byte rule  rule 24 B  data/ble_catalog.yaml     (Step 5)
   21 Apple Continuity    tiny 8 B   data/apple_continuity.yaml(Step 6)
   22 MS CDP subtype      tiny 8 B   data/ms_cdp.yaml          (Step 6)
@@ -73,8 +74,19 @@ BT_COMPANY_YAML = "public/assigned_numbers/company_identifiers/company_identifie
 BT_MEMBER_YAML  = "public/assigned_numbers/uuids/member_uuids.yaml"
 BT_SERVICE_YAML = "public/assigned_numbers/uuids/service_uuids.yaml"
 BT_SDO_YAML     = "public/assigned_numbers/uuids/sdo_uuids.yaml"
+BT_APPEAR_YAML  = "public/assigned_numbers/core/appearance_values.yaml"
 
 SIG_RAW_URL_BASE = "https://bitbucket.org/bluetooth-SIG/public/raw/main/"
+
+FETCH_HEADERS = {
+    "User-Agent": "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
+                  "(KHTML, like Gecko) Chrome/128.0 Safari/537.36",
+    "Accept": "text/csv,text/plain,text/yaml,*/*;q=0.8",
+    "Accept-Language": "en-US,en;q=0.9",
+}
+
+REFRESH   = "--refresh" in sys.argv
+CACHE_TTL = 86400 * 7
 
 MAGIC   = b"SCEUIDB\x00"
 VERSION = 3
@@ -88,6 +100,7 @@ SECTION_BT_COMPANY     = 10
 SECTION_BT_UUID16      = 11
 SECTION_BT_UUID32      = 12
 SECTION_BT_UUID128     = 13
+SECTION_BT_APPEARANCE  = 14
 SECTION_MFG_RULE       = 20
 SECTION_APPLE_SUBTYPE  = 21
 SECTION_MS_SUBTYPE     = 22
@@ -173,14 +186,14 @@ def read_source(name, filename, url):
 
     os.makedirs(CACHE_DIR, exist_ok=True)
     cache = os.path.join(CACHE_DIR, filename)
-    if os.path.exists(cache) and (time.time() - os.path.getmtime(cache)) < 86400 * 7:
+    if not REFRESH and os.path.exists(cache) and (time.time() - os.path.getmtime(cache)) < CACHE_TTL:
         print(f"  {name}: cached", flush=True)
         with open(cache, "r", encoding="utf-8", errors="replace") as f:
             return f.read()
 
     print(f"  {name}: fetching {url}", flush=True)
-    req = urllib.request.Request(url, headers={"User-Agent": "sniffcheck-gen-eui/3.0"})
-    with urllib.request.urlopen(req, timeout=30) as resp:
+    req = urllib.request.Request(url, headers=FETCH_HEADERS)
+    with urllib.request.urlopen(req, timeout=120) as resp:
         data = resp.read().decode("utf-8", errors="replace")
     with open(cache, "w", encoding="utf-8") as f:
         f.write(data)
@@ -199,7 +212,7 @@ def read_local_yaml(rel_path):
 
     cache_name = rel_path.replace("/", "__")
     cache_path = os.path.join(CACHE_DIR, cache_name)
-    if os.path.exists(cache_path) and (time.time() - os.path.getmtime(cache_path)) < 86400 * 7:
+    if not REFRESH and os.path.exists(cache_path) and (time.time() - os.path.getmtime(cache_path)) < CACHE_TTL:
         with open(cache_path, "r", encoding="utf-8") as f:
             return yaml.safe_load(f)
 
@@ -211,8 +224,8 @@ def read_local_yaml(rel_path):
 
     try:
         print(f"  sig_yaml: fetching {url}", flush=True)
-        req = urllib.request.Request(url, headers={"User-Agent": "sniffcheck-gen-eui/3.0"})
-        with urllib.request.urlopen(req, timeout=30) as resp:
+        req = urllib.request.Request(url, headers=FETCH_HEADERS)
+        with urllib.request.urlopen(req, timeout=120) as resp:
             data = resp.read().decode("utf-8", errors="replace")
         os.makedirs(CACHE_DIR, exist_ok=True)
         with open(cache_path, "w", encoding="utf-8") as f:
@@ -272,7 +285,8 @@ def derive_flags_class(name, overlay, base_flags=0):
     if any(m in n_lower for m in ("hak5", "pineapple")):
         flags |= F_MALICIOUS
 
-    if substring_match(overlay.get("covered_list", []), name):
+    hay = name.lower()
+    if any(n.lower() in hay for n in overlay.get("covered_list", []) or []):
         flags |= F_FCC_COVERED
 
     tiers = overlay.get("vendor_tiers", {})
@@ -455,10 +469,6 @@ def build_section_mac24(overlay, names):
         except ValueError:
             pass
 
-    # Rogue-AP build platforms (Raspberry Pi, ALFA, etc.). Evidence tier, NOT
-    # a verdict: these are legitimate general-purpose parts, so they get the
-    # soft ROGUE-HW? class and no F_MALICIOUS. value = optional display-name
-    # override (None -> keep the IEEE vendor name).
     rogue_hw_map = {}
     for entry in overlay.get("rogue_hw_prefixes", []):
         h = entry["prefix"].replace(":", "").replace("-", "")
@@ -684,6 +694,45 @@ def build_section_bt_uuid32(overlay, names):
     rows = sorted(entries.items())
     return [pack_std(u, f, c, names.offset(n)) for u, (f, c, n) in rows], STRIDE_STD
 
+APPEARANCE_CLASS = {
+    0x01: "phone", 0x02: "laptop", 0x03: "wearable", 0x07: "wearable",
+    0x08: "tracker", 0x09: "tracker",
+    0x0C: "medical", 0x0D: "medical", 0x0E: "medical", 0x10: "medical",
+    0x29: "medical", 0x31: "medical", 0x34: "medical", 0x35: "medical",
+    0x36: "medical", 0x37: "medical",
+    0x13: "iot_leaf", 0x15: "iot_leaf", 0x16: "iot_leaf", 0x17: "iot_leaf",
+    0x18: "iot_leaf", 0x19: "iot_leaf", 0x1A: "iot_leaf", 0x1B: "iot_leaf",
+    0x1D: "iot_leaf", 0x1E: "iot_leaf", 0x1F: "iot_leaf", 0x20: "iot_leaf",
+    0x24: "iot_leaf",
+    0x14: "infrastructure", 0x1C: "access_control",
+    0x21: "audio", 0x22: "audio", 0x25: "audio",
+    0x23: "vehicle",
+}
+APPEARANCE_SUB_CLASS = {
+    (0x02, 0x07): "tablet",
+}
+
+def build_section_bt_appearance(overlay, names):
+    """kind=14 — BLE Appearance values (category << 6 | subcategory) from the
+    SIG's core/appearance_values.yaml. Name: "Category" for the generic value,
+    "Category: Subcategory" otherwise."""
+    yml = read_local_yaml(BT_APPEAR_YAML)
+    if not yml:
+        return [], STRIDE_STD
+    entries = {}
+    for cat in yml.get("appearance_values", []) or []:
+        c = int(cat["category"])
+        cname = str(cat["name"]).strip()
+        base_cls = class_from_name(APPEARANCE_CLASS.get(c, "unknown"))
+        entries[c << 6] = (0, base_cls, cname)
+        for sub in cat.get("subcategory", []) or []:
+            v = int(sub["value"])
+            cls = class_from_name(APPEARANCE_SUB_CLASS.get((c, v),
+                                  APPEARANCE_CLASS.get(c, "unknown")))
+            entries[(c << 6) | v] = (0, cls, f"{cname}: {str(sub['name']).strip()}")
+    rows = sorted(entries.items())
+    return [pack_std(k, f, cl, names.offset(n)) for k, (f, cl, n) in rows], STRIDE_STD
+
 def build_section_vendor_ie(overlay, names):
     """kind=30 — Wi-Fi vendor IE OUIs from data/vendor_ie.yaml. std 12 B."""
     yml = read_data_yaml("vendor_ie.yaml")
@@ -821,8 +870,8 @@ def build_section_rsn_oui(overlay, names):
     return [pack_std(k, f, c, names.offset(n)) for k, f, c, n in entries], STRIDE_STD
 
 def build_section_country(overlay, names):
-    """kind=35 — ISO 3166-1 alpha-2 country codes (tiny 8 B record).
-    Seed limited to common 2-letter codes that show up in 802.11 Country IEs."""
+    """kind=35 — ISO 3166-1 alpha-2 country codes (tiny 8 B record), all of
+    them when the iso-codes data is present; the seed below otherwise."""
     common = [
         ("US", "United States"), ("CA", "Canada"), ("MX", "Mexico"),
         ("GB", "United Kingdom"), ("IE", "Ireland"), ("FR", "France"),
@@ -842,8 +891,16 @@ def build_section_country(overlay, names):
         ("ZA", "South Africa"), ("EG", "Egypt"), ("AE", "UAE"), ("SA", "Saudi Arabia"),
         ("IL", "Israel"),
     ]
+    table = {}
+    iso = "/usr/share/iso-codes/json/iso_3166-1.json"
+    if os.path.exists(iso):
+        import json
+        with open(iso, "r", encoding="utf-8") as f:
+            for c in json.load(f).get("3166-1", []):
+                table[c["alpha_2"]] = c.get("common_name") or c["name"]
+    table.update(dict(common))
     entries = []
-    for cc, name in common:
+    for cc, name in table.items():
         key = (ord(cc[0]) << 8) | ord(cc[1])
         entries.append((key, 0, CLASS_ID["unknown"], name))
     entries.sort(key=lambda r: r[0])
@@ -1144,6 +1201,12 @@ def sanity_check(sections_by_kind, names_table):
         return None
 
     fixtures = [
+        ("Appearance 0x0200 Tag -> tracker (kind=14)",
+         find(SECTION_BT_APPEARANCE, 0x0200, STRIDE_STD),
+         lambda r: r and r[1] == CLASS_ID["tracker"]),
+        ("Appearance 0x0941 Earbud -> audio (kind=14)",
+         find(SECTION_BT_APPEARANCE, 0x0941, STRIDE_STD),
+         lambda r: r and r[1] == CLASS_ID["audio"]),
         ("Flock Safety OUI B4:1E:52 (kind=1)",
          find(SECTION_MAC24, 0xB41E52, STRIDE_STD),
          lambda r: r and (r[0] & F_SURVEILLANCE)),
@@ -1365,6 +1428,7 @@ def main():
         ("BT UUID16",  SECTION_BT_UUID16,  build_section_bt_uuid16),
         ("BT UUID32",  SECTION_BT_UUID32,  build_section_bt_uuid32),
         ("BT UUID128", SECTION_BT_UUID128, build_section_bt_uuid128),
+        ("BT appearance", SECTION_BT_APPEARANCE, build_section_bt_appearance),
         ("Mfg rule",   SECTION_MFG_RULE,   build_section_mfg_rule),
         ("Apple sub",  SECTION_APPLE_SUBTYPE, build_section_apple_subtype),
         ("MS sub",     SECTION_MS_SUBTYPE, build_section_ms_subtype),

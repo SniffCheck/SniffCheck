@@ -1,4 +1,6 @@
 #include "download_mode.h"
+#include "sc_nvs.h"
+#include "wifi_owner.h"
 #include "download_http.h"
 
 #include "freertos/FreeRTOS.h"
@@ -12,6 +14,7 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "esp_log.h"
+#include "esp_heap_caps.h"
 #include "nvs.h"
 #include <string.h>
 
@@ -75,7 +78,7 @@ static void build_ssid(void)
 static void persist_timeout(void)
 {
     nvs_handle_t h;
-    if (nvs_open(CFG_NS, NVS_READWRITE, &h) == ESP_OK) {
+    if (sc_nvs_open(CFG_NS, NVS_READWRITE, &h) == ESP_OK) {
         ESP_ERROR_CHECK_WITHOUT_ABORT(nvs_set_u8(h, "dl_timeout", s_timeout_min));
         nvs_commit(h);
         nvs_close(h);
@@ -85,7 +88,7 @@ static void persist_timeout(void)
 static void load_timeout(void)
 {
     nvs_handle_t h;
-    if (nvs_open(CFG_NS, NVS_READONLY, &h) == ESP_OK) {
+    if (sc_nvs_open(CFG_NS, NVS_READONLY, &h) == ESP_OK) {
         uint8_t m = s_timeout_min;
         if (nvs_get_u8(h, "dl_timeout", &m) == ESP_OK &&
             (m == 15 || m == 30 || m == 60)) {
@@ -136,7 +139,16 @@ static void ap_start(void)
     cfg.ap.ssid_hidden    = 0;
     cfg.ap.pmf_cfg.required = false;
 
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_AP));
+    esp_err_t owned = wifi_owner_acquire(WIFI_OWNER_WEBAP, 5000);
+    if (owned != ESP_OK) {
+        ESP_LOGW(TAG, "AP start refused: %s holds the radio",
+                 wifi_owner_name(wifi_owner_current()));
+        xSemaphoreTake(s_mutex, portMAX_DELAY);
+        s_state = DL_PASSIVE_SCAN;
+        xSemaphoreGive(s_mutex);
+        return;
+    }
+    ESP_ERROR_CHECK(wifi_owner_set_mode(WIFI_OWNER_WEBAP, WIFI_MODE_AP));
     ESP_ERROR_CHECK(esp_wifi_set_config(WIFI_IF_AP, &cfg));
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
@@ -148,6 +160,12 @@ static void ap_start(void)
     esp_timer_start_once(s_timeout_timer, (uint64_t)s_timeout_min * 60 * 1000000ULL);
 
     download_http_start();
+
+    ESP_LOGW(TAG, "AP up HEAP: INT free=%u largest=%u | DMA free=%u largest=%u",
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+             (unsigned)heap_caps_get_free_size(MALLOC_CAP_DMA),
+             (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_DMA));
 
     ESP_LOGI(TAG, "AP up: %s ch=%u timeout=%umin", ssid_cpy, (unsigned)ch,
              (unsigned)s_timeout_min);
@@ -162,7 +180,9 @@ static void ap_stop(void)
     download_http_stop();
 
     esp_timer_stop(s_timeout_timer);
-    ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
+
+    ESP_ERROR_CHECK(wifi_owner_set_mode(WIFI_OWNER_WEBAP, WIFI_MODE_STA));
+    wifi_owner_release(WIFI_OWNER_WEBAP);
 
     xSemaphoreTake(s_mutex, portMAX_DELAY);
 

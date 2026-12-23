@@ -1,4 +1,5 @@
 #include "sta_tracker.h"
+#include "esp_attr.h"
 
 #include <string.h>
 #include "eui_db.h"
@@ -7,7 +8,7 @@
 
 static const char *TAG = "sc_sta";
 
-static sta_entry_t s_stas[STA_TRACKER_MAX];
+static EXT_RAM_BSS_ATTR sta_entry_t s_stas[STA_TRACKER_MAX];
 static uint16_t    s_count;
 static uint16_t    s_camera_count;
 

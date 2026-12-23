@@ -67,6 +67,24 @@ body.dark{
 #hotmenu button:active{transform:none}
 #hotmenu button.act{border-color:var(--line);background:var(--panelw)}
 #hotmenu .tn{margin-left:auto;font-weight:900;opacity:.7}
+ 
+#hotmenu button.nodata{opacity:.45;text-decoration:line-through}
+#hotmenu button.hotedit{margin-top:4px;border-top:1px solid var(--line);
+  border-radius:0 0 8px 8px;font-weight:700;font-size:12px;color:var(--dim);
+  justify-content:center}
+ 
+.hotrow{display:flex;align-items:center;gap:10px;min-height:44px;
+  padding:4px 2px;border-bottom:1px solid #0002;cursor:pointer}
+.hotrow:last-child{border-bottom:0}
+.hotrow input{width:20px;height:20px;flex:none;accent-color:var(--acc)}
+.hotrow span{font-weight:700}
+.hotrow em{margin-left:auto;font-style:normal;font-size:11px;color:var(--dim);
+  text-align:right}
+ 
+.hotrow.off span{opacity:.55}
+.hotreset{width:100%;margin-top:10px;padding:10px;border:2px solid var(--line);
+  border-radius:9px;background:var(--panelw);color:var(--txt);
+  font:700 13px system-ui;cursor:pointer;box-shadow:3px 3px 0 var(--sh)}
 #expov{position:fixed;inset:0;z-index:40;background:rgba(0,0,0,.45);
   display:flex;align-items:flex-end;justify-content:center}
 #expov[hidden]{display:none}
@@ -261,6 +279,21 @@ a{color:var(--acc2);text-decoration:none;font-weight:700}
   padding:12px 13px;box-shadow:4px 4px 0 var(--sh)}
 .dcard:hover{border-color:var(--line)}
 .k-wifi{--cat:var(--wifi)} .k-ble{--cat:var(--ble)}
+.k-z{--cat:#2fa85a} .k-rf{--cat:var(--acc)}
+.zstrip{display:flex;gap:3px;height:64px;align-items:flex-end;margin:8px 0 12px}
+.zc{flex:1;display:flex;flex-direction:column;justify-content:flex-end;height:100%}
+.zb{background:var(--safe);border-radius:3px 3px 0 0;min-height:0}
+.zl{font-size:10px;text-align:center;color:var(--dim)}
+.rfwrap{margin:8px 0 14px}
+.rfchart{width:100%;height:150px;background:var(--panel);border:3px solid var(--line);border-radius:10px}
+.rfchart .pk{fill:none;stroke:var(--txt);stroke-width:1.4}
+.rfchart .bz{fill:var(--acc);opacity:.75}
+.rfchart .fl{stroke:var(--dim);stroke-dasharray:4 3}
+.rfchart .ap{stroke:var(--wifi);stroke-width:2}
+.rfchart .zm{fill:var(--safe)}
+.rfchart .rgx{fill:var(--safe);opacity:.12;cursor:pointer}
+.rfchart .rgu{fill:var(--caution);opacity:.22;cursor:pointer}
+.rfchart .tk{font-size:10px;fill:var(--dim);text-anchor:middle}
 .k-track{--cat:var(--track)} .k-drone{--cat:var(--drone)}
 .k-alert{--cat:var(--avoid)}
 .dch{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;
@@ -986,6 +1019,26 @@ h4+.chgrp{margin-top:0}
  
 .cdet{display:none}
  
+ 
+#tourov{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.62);
+  display:flex;align-items:center;justify-content:center;padding:16px}
+#tourov[hidden]{display:none}
+#tourbox{width:100%;max-width:460px;max-height:86vh;overflow:auto;
+  background:var(--panel);border:3px solid var(--line);border-radius:14px;
+  box-shadow:5px 5px 0 var(--sh);padding:18px}
+#tourbox h3{margin:0 0 4px;font-size:18px;display:flex;align-items:center;gap:10px}
+#tourbox h3 svg{width:26px;height:26px;color:var(--acc);flex:none}
+.tourbody{white-space:pre-wrap;line-height:1.5;margin:10px 0 14px}
+.tourpos{font-size:12px;color:var(--dim);text-align:center;margin-bottom:10px}
+.tourdots{display:flex;gap:5px;justify-content:center;margin-bottom:12px;flex-wrap:wrap}
+.tourdots i{width:7px;height:7px;border-radius:50%;background:var(--line);opacity:.3}
+.tourdots i.on{opacity:1;background:var(--acc)}
+.touract{display:flex;gap:8px;flex-wrap:wrap}
+.touract button{flex:1 1 120px;padding:11px;border:2px solid var(--line);
+  border-radius:9px;background:var(--panelw);color:var(--txt);
+  font:700 14px system-ui;cursor:pointer;box-shadow:3px 3px 0 var(--sh)}
+.touract button.prim{background:var(--acc);color:var(--onacc)}
+.touract button:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--sh)}
 #clov{position:fixed;inset:0;z-index:42;background:rgba(0,0,0,.5);
   display:flex;align-items:flex-end;justify-content:center}
 #clov[hidden]{display:none}
@@ -1468,6 +1521,8 @@ addEventListener("storage",e=>{if(e&&/^sc-(theme|custom|font)$/.test(e.key||""))
     <section id="s-banner"><h2>RF Env Summary</h2><div id="smhost"></div></section>
     <section id="s-wifi"><h2>Wi-Fi networks<span class="seg" id="wtog"></span></h2><div id="wifi"></div></section>
     <section id="s-ble"><h2>BLE devices<span class="seg" id="btog"></span></h2><div id="ble"></div></section>
+    <section id="s-ieee154"><h2>Zigbee / Thread (802.15.4)</h2><div id="ieee154"></div></section>
+    <section id="s-rf"><h2>RF energy (SDR)</h2><div id="rf"></div></section>
     <section id="s-clusters"><h2>Device clusters</h2><div id="clusters"></div></section>
     <section id="s-trackers"><h2>Trackers</h2><div id="trackers"></div></section>
     <section id="s-drones"><h2>Drones (Remote ID)</h2><div id="drones"></div></section>
@@ -1484,7 +1539,7 @@ addEventListener("storage",e=>{if(e&&/^sc-(theme|custom|font)$/.test(e.key||""))
 <script>
 "use strict";
 const $=id=>document.getElementById(id);
-const esc=s=>String(s).replace(/[&<>"']/g,
+const esc=s=>String(s).replace(/[&<>\x22\x27]/g,
   c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 function parseCapture(text){
@@ -1530,7 +1585,7 @@ function buildModel(recs,bad){
     wifi:new Map(),ble:new Map(),clusters:[],trackers:new Map(),
     drones:new Map(),alerts:new Map(),twins:new Map(),logs:{},unknown:new Map(),
     addrStats:null,envInd:null,lawEnf:null,medResp:null,chanAct:null,pcap:null,maxScan:0,
-    pres:new Map(),slots:[]};
+    pres:new Map(),slots:[],z:new Map(),rfRegions:[],rfSpec:new Map(),rfSurvey:null};
 
   const presRaw=new Map(),slotSet=new Set();
   for(const r of recs){
@@ -1559,6 +1614,10 @@ function buildModel(recs,bad){
     case "codebook": m.codebook=(r.enums&&typeof r.enums==="object")?r.enums:null;break;
     case "wifi_ap":  latest(m.wifi,r.bssid||"?",r);break;
     case "ble_device":latest(m.ble,r.addr||"?",r);break;
+    case "ieee154_net":latest(m.z,(r.channel||0)+"|"+(r.pan||"?"),r);break;
+    case "rf_region":m.rfRegions.push(r);break;
+    case "rf_spectrum":latest(m.rfSpec,r.band||"?",r);break;
+    case "rf_survey":if(!m.rfSurvey||(r._sess||0)>(m.rfSurvey._sess||0)||((r._sess||0)===(m.rfSurvey._sess||0)&&(r.ts_us||0)>=(m.rfSurvey.ts_us||0)))m.rfSurvey=r;break;
     case "device_cluster":m.clusters.push(r);break;
     case "ble_addr_stats":m.addrStats=r;break;
     case "environment_indicators":m.envInd=r;break;
@@ -1568,9 +1627,9 @@ function buildModel(recs,bad){
     case "pcap_capture":m.pcap=r;break;
     case "tracker":  latest(m.trackers,(r.addr||"?")+"|"+(r.tracker_kind||""),r);break;
     case "drone_rid":latest(m.drones,(r.addr||"?")+"|"+(r.id||""),r);break;
-    // Phase 113b/f — pair-level Evil Twin findings. Keyed by the unordered pair
-    // rather than finding_id, because finding_id carries the scan index: the
-    // same pair re-observed each scan would otherwise pile up as new findings.
+    
+    
+    
     case "wifi_twin_finding":{
       const a=r.target_ref||"",b=r.peer_ref||"";
       const k=(a<b?a+"|"+b:b+"|"+a)+"|"+(r.trigger||"");
@@ -1579,10 +1638,10 @@ function buildModel(recs,bad){
       else m.twins.set(k,{rec:r,n:1});
       break;}
     case "alert":{
-      // Phase 113f — twin alerts group by PAIR, not by rule+target. Both members
-      // of one pair raise the same rule, so keying on target alone showed a
-      // single relationship as two unexplained notifications. Pair grouping is
-      // what makes "six alerts" legible as one conclusion seen six times.
+      
+      
+      
+      
       let k;
       if(r.peer_ref&&r.target_ref){
         const a=r.target_ref,b=r.peer_ref;
@@ -1643,8 +1702,8 @@ function cb(en,v){
 
 function fVendor(r){return r.vendor||r.company_name||"";}
 function fName(r){return r.ssid||r.name||"";}
-// A surfacable name: a hidden SSID (the literal "<hidden>") is not a real name,
-// so cluster labels prefer any actual member name over it.
+
+
 function realName(s){return (s&&s!=="<hidden>")?s:"";}
 function fMac(r){return r.bssid||r.addr||"";}
 function fClass(r){return r.device_class!=null?cb("device_class",r.device_class):"";}
@@ -1725,8 +1784,8 @@ function fGrade(r){
   return "";
 }
 
-// Friendly labels for firmware device_type codes (public-safety + medical), so
-// surfaced identities read plainly instead of as raw enum strings.
+
+
 const SAFETY_LABEL={
   body_camera:"law-enforcement body camera",
   taser:"conducted-energy weapon (Taser)",
@@ -1746,10 +1805,10 @@ const SAFETY_LABEL={
 };
 function safetyLabel(t){return SAFETY_LABEL[t]||String(t||"").replace(/_/g," ");}
 
-// Derive a human identity for a record from raw scan fields, tiered most- to
-// least-specific. Returns {name, source, hi} or null. `hi` marks high-signal
-// awareness (public-safety / medical) surfaced even when a name already exists.
-// Everything here is read from the device's own decoded fields — never invented.
+
+
+
+
 function surfacedIdentity(r,kind){
   const up=fMac(r)&&String(fMac(r)).toUpperCase();
   const ps=up&&PSIDX.get(up);
@@ -1771,7 +1830,7 @@ function surfacedIdentity(r,kind){
     if(r.mfg_rule_name)   return {name:r.mfg_rule_name,   source:"manufacturer-data rule match"};
     if(r.phone_model)     return {name:r.phone_model,     source:"model inference"};
   }
-  // last-resort awareness for a still-nameless device: its class, then vendor.
+  
   if(!fName(r)){
     const cls=fClass(r);
     if(cls)  return {name:CLASS_TO_CAT[cls]||cls,source:"device-class classification"};
@@ -1781,9 +1840,9 @@ function surfacedIdentity(r,kind){
   return null;
 }
 
-// The awareness "evidence card": shown whenever an identity was surfaced,
-// stating plainly what was surfaced and from where — so the RF picture is clear
-// without opening the raw record.
+
+
+
 function idSurfCard(si){
   if(!si)return "";
   return '<div class="idsurf'+(si.hi?" hi":"")+'">'+
@@ -1813,24 +1872,24 @@ function identBar(v){
     scoreColor(v)+'">'+v+"</span></span>";
 }
 
-// One signal-strength scale for the whole report. The bars, the Dog Park
-// sighting rows and the signal histogram used to grade the same dBm three
-// different ways, so a device could read "2 bars" here and land in a different
-// bucket two cards down.
+
+
+
+
 const RSSI_BUCKETS=[
   {min:-50,lvl:4,label:"excellent"},
   {min:-60,lvl:3,label:"strong"},
   {min:-70,lvl:2,label:"medium"},
   {min:-80,lvl:1,label:"weak"},
   {min:-Infinity,lvl:0,label:"very weak"}];
-// Accepts a number or a numeric string; anything else is unknown, not zero.
+
 function rssiLevel(v){
   const n=typeof v==="number"?v:(v!=null&&v!==""&&isFinite(Number(v))?Number(v):null);
   if(n==null||!isFinite(n))return{lvl:-1,label:"unknown",v:null};
   const b=RSSI_BUCKETS.find(x=>n>=x.min);
   return{lvl:b.lvl,label:b.label,v:n};
 }
-// opt.bare drops the "rssi " prefix where the column already says what it is.
+
 function rssiHtml(v,opt){
   const b=rssiLevel(v);
   if(b.lvl<0)return '<span class="dim">rssi —</span>';
@@ -1941,10 +2000,10 @@ function sourceBadge(r){
   return "";
 }
 
-// Render a capture timestamp in the viewer's LOCAL timezone. `ts` is only a real
-// Unix epoch once the device clock has been set (the cluster pushes it via
-// /api/cluster/time); before that it can be a small uptime value, so treat anything
-// under 1e9 (< 2001) as "no real time" and show a dash rather than a bogus 1970 date.
+
+
+
+
 function fmtLocalTs(ts){
   return (typeof ts==="number"&&ts>1e9)
     ? esc(new Date(ts*1000).toLocaleString())
@@ -1976,7 +2035,7 @@ function kvGrid(rec){
       val='<span class="mono">'+esc(JSON.stringify(v))+'</span>';
     else if(ENUM_FIELDS[k])val=esc(v)+' <span class="dim">('+esc(cb(ENUM_FIELDS[k],v))+')</span>';
     else if(k==="ts_us")val=esc(v)+' <span class="dim">('+fmtTs(v)+')</span>';
-    else if(k==="ts")val=fmtLocalTs(v);   // real wall-clock epoch (brain-stamped) -> local time
+    else if(k==="ts")val=fmtLocalTs(v);   
     else if(k==="threat_rule_ids")val=ruleList(v);
     else val=esc(v);
     h+="<div><b>"+esc(k)+":</b><span>"+val+"</span></div>";
@@ -1986,11 +2045,11 @@ function kvGrid(rec){
 
 const F={q:"",kind:"",cat:[],vendor:"",cls:"",grade:"",threat:"",band:"",channel:"",
   addr:"",sec:"",mix:""};
-// BLE address privacy, grouped the way it actually behaves (Phase 126d). RPA and
-// NRPA rotate, so they cannot be followed across time; public and static_random
-// stay put — static_random only until the device reboots, which is why the group
-// is called "stable" and not "permanent". Shared by the RF Spectrum block and the
-// filter, so a drill-in always selects exactly the devices the number counted.
+
+
+
+
+
 function bleAddrGroup(r){
   const s=String(r&&r.addr_subtype||"").toLowerCase();
   if(s==="rpa"||s==="nrpa")return "rotating";
@@ -2028,6 +2087,11 @@ function applyFilter(){
   FB=[...M.ble.values()].map(x=>x.rec).filter(r=>match(r,"ble"));
   FT=[...M.trackers.values()].map(x=>x.rec).filter(r=>match(r,"track"));
   FD=[...M.drones.values()].map(x=>x.rec).filter(r=>match(r,"drone"));
+  {const cur=rfLatest(),q=F.q||"";
+   const qz=r=>!q||(zKind(r)+" "+(r.pan||"")+" "+(r.name||"")+" ch"+r.channel).toLowerCase().includes(q);
+   const qr=r=>!q||(r.lo_mhz+" "+r.hi_mhz+" "+(r.explained_by||"")+(r.explained?"":" unexplained")).toLowerCase().includes(q);
+   FZ=cur?[...M.z.values()].map(x=>x.rec).filter(r=>cur(r)&&qz(r)):[];
+   FR=cur?M.rfRegions.filter(r=>cur(r)&&qr(r)):[];}
   MATCHED=new Set();
   for(const r of [...FW,...FB,...FT,...FD]){
     const mac=fMac(r);if(mac)MATCHED.add(mac.toLowerCase());}
@@ -2041,7 +2105,7 @@ function applyFilter(){
     return false;
   });
   buildClusterIndex();
-  renderBanner();renderWifi();renderBle();renderClusters();renderTrackers();
+  renderBanner();renderWifi();renderBle();renderZigbee();renderRf();renderClusters();renderTrackers();
   renderDrones();renderAlerts();renderPrivacy();renderChannel();renderRaw();renderNav();
   updateBar();
 }
@@ -2227,11 +2291,11 @@ function buildRescanChains(){
     const rotation=overlap===0;
     const conf=Math.max(10,Math.min(95,
       g.base+(rotation?Math.min(20,5*(ms.length-1)):-20)));
-    // A cross-scan cluster means ONE device observed across scans. Only keep
-    // same-device address-rotation chains (no concurrent overlap) that span at
-    // least two scans and clear a >70 confidence bar. Concurrent product groups
-    // (separate units heard at once) and weak matches are excluded here — they
-    // still appear as individual devices and in the other cluster tabs.
+    
+    
+    
+    
+    
     const scanSpan=Object.keys(cnt).length;
     if(!rotation||scanSpan<2||conf<=70)continue;
     RC.push({members:ms,evidence:g.ev,rotation,overlap,conf});
@@ -2248,8 +2312,8 @@ function buildPsIndex(){
     if(e.target)MRIDX.set(String(e.target).toUpperCase(),e);
 }
 
-// Pull a human identifier out of a raw analyzer row so a privacy cluster can
-// show a name/vendor instead of just the MAC. Tiered: name(3) > vendor(1).
+
+
 function privIdent(rec){
   if(!rec)return null;
   if(rec.name)return{t:3,s:String(rec.name)};
@@ -2494,6 +2558,225 @@ function twinPairsForAp(bssid){
        twinEvidenceHtml(rec);
   }
   return h;
+}
+
+
+
+
+
+
+
+
+
+let FZ=[],FR=[],sortZ="threat",sortR="busy";
+const Z_SORTS=[["threat","needs a look first"],["rssi","signal"],["channel","channel"],
+  ["kind","kind"],["frames","frames heard"],["devices","devices"]];
+const R_SORTS=[["busy","busiest"],["unexpl","unexplained first"],["peak","strongest"],["freq","frequency"]];
+
+function rfSurveyKey(r){return [(r._sess||0),(r.scan_index||0)];}
+function rfLatest(){
+  const s=M.rfSurvey;if(!s)return null;
+  const [ss,si]=rfSurveyKey(s);
+  return r=>(r._sess||0)===ss&&(r.scan_index||0)===si;
+}
+function wifiMhz(r){const c=+r.channel||0;
+  return r.band_5g?5000+5*c:(c===14?2484:2407+5*c);}
+function zMhz(z){return z.freq_mhz||2405+5*((+z.channel||11)-11);}
+
+
+function rfSourcesIn(lo,hi){
+  const aps=[...M.wifi.values()].map(x=>x.rec).filter(a=>{
+    const f=wifiMhz(a);return f+10>=lo&&f-10<=hi;})
+    .sort((a,b)=>(b.rssi??-999)-(a.rssi??-999));
+  const zs=[...M.z.values()].map(x=>x.rec).filter(z=>{const f=zMhz(z);return f+1>=lo&&f-1<=hi;});
+  const ble=[2402,2426,2480].filter(f=>f+1>=lo&&f-1<=hi);
+  return {aps,zs,ble,nble:M.ble.size};
+}
+function rfRegionsAt(lo,hi){return FR.filter(g=>g.hi_mhz>=lo&&g.lo_mhz<=hi);}
+function zId(z){return "z-"+(z.channel||0)+"-"+String(z.pan||"").replace(/[^0-9a-f]/gi,"");}
+function rgId(g){return "rg-"+String(g.band).replace(".","")+"-"+g.lo_mhz;}
+function zLink(z){return '<a style="cursor:pointer" data-go="'+zId(z)+'" data-tab="s-ieee154">'+
+  esc(zKind(z)+" "+String(z.pan||"?").toUpperCase())+"</a>";}
+function rgLink(g){return '<a style="cursor:pointer" data-go="'+rgId(g)+'" data-tab="s-rf">'+
+  g.lo_mhz+"–"+g.hi_mhz+" MHz</a>";}
+function zKind(z){return z.kind==="zigbee"?"Zigbee":z.kind==="thread"?"Thread":"802.15.4";}
+
+function rfCard(kind,id,title,sub,pill,rowA,rowB){
+  return '<div class="dcard k-'+kind+'" id="'+id+'"><div class="dch"><span class="dleft">'+
+    '<span class="daddr">'+title+'</span></span><span class="dright">'+pill+
+    '<button class="draw" type="button" aria-expanded="false" title="View details" '+
+    'aria-label="View details">▾</button></span></div>'+
+    '<div class="dvend">'+sub+"</div>"+
+    '<div class="drow">'+rowA.map(c=>dcell(c[0],c[1])).join("")+"</div>"+
+    '<div class="drow">'+rowB.map(c=>dcell(c[0],c[1])).join("")+"</div>"+
+    '<div class="ddet" hidden></div></div>';
+}
+function pillTxt(cls,t){return '<span class="pill '+cls+'">'+esc(t)+"</span>";}
+
+
+
+
+function zPairs(z){
+  const out=[];
+  for(const o of FZ){
+    if(o===z)continue;
+    const d=Math.abs((o.rssi??-120)-(z.rssi??-120));
+    if(o.kind!==z.kind&&o.kind!=="unknown"&&z.kind!=="unknown"&&d<=6&&(z.rssi??-120)>-75&&(o.rssi??-120)>-75)
+      out.push([o,"possibly the same multi-protocol hub ("+d+" dB apart)"]);
+    else if(o.channel===z.channel&&d<=6)
+      out.push([o,"same channel, similar signal ("+d+" dB apart): possibly one household"]);
+  }
+  return out;
+}
+
+function renderZigbee(){
+  const el=$("ieee154");if(!el)return;
+  const s=M.rfSurvey;
+  if(!s){el.innerHTML=empty("No full survey in this capture. Start one on the device: Tools > Full survey.");return;}
+  if(!s.ieee154){el.innerHTML=empty("The 802.15.4 stage of this survey did not report.");return;}
+  let head='<div class="small dim">'+(s.z_dwell_s||"?")+" s per channel, busy channels revisited · "+
+    (s.z_frames??0)+" frames · radio TX events "+(s.z_tx_events??0)+
+    (s.z_tx_events?' <b style="color:var(--avoid)">(should be 0)</b>':" (receive-only, as it should be)")+"</div>";
+  head+=zChanStrip(s);
+  if(!FZ.length){el.innerHTML=head+empty(filterActive()?"No 802.15.4 networks match the filter.":
+    "No Zigbee or Thread networks heard. A quiet network can go seconds between frames; a longer survey hears more.");return;}
+  const rows=FZ.slice();
+  const cmp={threat:(a,b)=>(b.threat_level||0)-(a.threat_level||0)||(b.rssi??-999)-(a.rssi??-999),
+    rssi:(a,b)=>(b.rssi??-999)-(a.rssi??-999),channel:(a,b)=>a.channel-b.channel||(b.rssi??-999)-(a.rssi??-999),
+    kind:(a,b)=>zKind(a).localeCompare(zKind(b))||(b.rssi??-999)-(a.rssi??-999),
+    frames:(a,b)=>(b.frames||0)-(a.frames||0),devices:(a,b)=>(b.devices||0)-(a.devices||0)}[sortZ];
+  if(cmp)rows.sort(cmp);
+  const card=z=>rfCard("z",zId(z),esc(zKind(z))+' <span class="mono">PAN '+esc(String(z.pan||"?").toUpperCase())+"</span>",
+    z.name?esc('"'+z.name+'"'):'<span class="dim">no network name heard</span>',
+    z.permit_join?pillTxt("p1","open to join"):"",
+    [["signal",rssiHtml(z.rssi)],["channel",esc(z.channel)+" · "+zMhz(z)+" MHz"],["type",esc(zKind(z))]],
+    [["devices",esc(z.devices??"?")],["frames",esc(z.frames??"?")],["ext PAN",z.ext_pan?'<span class="mono">'+esc(z.ext_pan)+"</span>":"—"]]);
+  let list;
+  if(sortZ==="channel"){
+    list="";let last=-1;
+    rows.forEach(z=>{if(z.channel!==last){last=z.channel;
+      const n=rows.filter(x=>x.channel===z.channel).length;
+      list+='<div class="grphdr">Channel '+esc(z.channel)+" · "+zMhz(z)+" MHz — "+n+"</div>";}
+      list+=card(z);});
+  }else list=cardList(rows,sortZ==="threat",card);
+  el.innerHTML=head+sortBar(Z_SORTS,sortZ,"sz")+'<div class="dlist">'+list+"</div>";
+  $("sz").onchange=e=>{sortZ=e.target.value;renderZigbee();};
+  wireCards(el,rows,zDetail);
+}
+function zChanStrip(s){
+  const f=s.z_ch_frames||[],r=s.z_ch_rssi_max||[];
+  if(!f.length)return "";
+  const mx=Math.max(1,...f);
+  let h='<div class="zstrip">';
+  for(let c=0;c<16;c++){
+    const n=f[c]||0,hp=n?Math.max(8,Math.round(100*n/mx)):0;
+    h+='<div class="zc" title="ch '+(11+c)+": "+n+" frames"+(n?", strongest "+r[c]+" dBm":"")+'">'+
+      '<div class="zb" style="height:'+hp+'%"></div><div class="zl">'+(11+c)+"</div></div>";
+  }
+  return h+"</div>";
+}
+function zDetail(z){
+  const f=zMhz(z),src=rfSourcesIn(f-1,f+1);
+  let h='<div class="small"><b>'+esc(zKind(z))+"</b> network PAN "+esc(String(z.pan).toUpperCase())+
+    " on channel "+esc(z.channel)+" ("+f+" MHz)"+(z.permit_join?
+    " · <b>permit-join is on</b>: the coordinator is accepting new devices right now (normal while pairing one)":"")+"</div>";
+  if(z.kind==="thread"&&!z.name)h+='<div class="small dim">Thread traffic is MAC-encrypted; only the PAN and channel are readable without a beacon.</div>';
+  const wa=src.aps;
+  h+='<div class="ev"><b>shares air with Wi-Fi:</b> '+(wa.length?wa.slice(0,8).map(a=>
+    macLink(a.bssid,"wifi")+" "+esc(ssidPlain(a))+" ch"+esc(a.channel)+" "+esc(a.rssi)+" dBm").join(" · ")+
+    (wa.length>8?" · +"+(wa.length-8)+" more":""):'<span class="dim">no Wi-Fi AP overlaps '+f+" MHz</span>")+"</div>";
+  const rg=rfRegionsAt(f-1,f+1);
+  if(rg.length)h+='<div class="ev"><b>in RF energy region:</b> '+rg.map(rgLink).join(" · ")+"</div>";
+  const pr=zPairs(z);
+  if(pr.length)h+='<div class="ev"><b>likely related:</b> '+pr.map(([o,why])=>zLink(o)+" — "+esc(why)).join("<br>")+"</div>";
+  h+='<div class="small dim">Links are suggestions from frequency overlap and signal strength, not identifications.</div>';
+  return h+kvGrid(z);
+}
+function ssidPlain(a){return a&&a.ssid?'"'+a.ssid+'"':"(hidden)";}
+
+function renderRf(){
+  const el=$("rf");if(!el)return;
+  const s=M.rfSurvey;
+  if(!s){el.innerHTML=empty("No full survey in this capture. Start one on the device: Tools > Full survey.");return;}
+  if(!s.sdr){el.innerHTML=empty("The SDR stage of this survey did not report.");return;}
+  let h='<div class="small dim">'+(s.sdr_passes??"?")+" sweeps · gain "+(s.sdr_gain>=0?"fixed "+s.sdr_gain:"auto")+
+    (s.sdr_clipped?" · "+s.sdr_clipped+" samples clipped":"")+
+    " · a cell is busy when it is 10 dB over the floor; a region is cells busy in "+(FRSPEC("2.4")?.busy_threshold_pct??15)+
+    "% of sweeps, or "+(FRSPEC("2.4")?.peak_over_floor_db??20)+" dB over the floor at their strongest (Wi-Fi is bursty)</div>";
+  for(const b of ["2.4","5"])h+=rfChart(b);
+  if(!FR.length){el.innerHTML=h+empty(filterActive()?"No RF regions match the filter.":"No busy regions in this survey.");return;}
+  const rows=FR.slice();
+  const cmp={busy:(a,b)=>(b.busy_pct||0)-(a.busy_pct||0),
+    unexpl:(a,b)=>rgRank(a)-rgRank(b)||(b.busy_pct||0)-(a.busy_pct||0),
+    peak:(a,b)=>(b.peak_db??-999)-(a.peak_db??-999),freq:(a,b)=>a.lo_mhz-b.lo_mhz}[sortR];
+  if(cmp)rows.sort(cmp);
+  const card=g=>rfCard("rf",rgId(g),g.lo_mhz+"–"+g.hi_mhz+' MHz <span class="dim">'+esc(g.band)+" GHz</span>",
+    g.explained?"explained by "+esc(g.explained_by):g.possibly_wide?"possibly a wide channel of "+esc(g.possibly_wide):
+      '<span style="color:var(--caution)">nothing this survey heard explains it</span>',
+    g.explained?pillTxt("p0","explained"):g.possibly_wide?pillTxt("p0","possibly wide Wi-Fi"):pillTxt("p1","unexplained"),
+    [["busy",esc(g.busy_pct)+"%"],["peak",esc(g.peak_db)+" dB"],["width",(g.hi_mhz-g.lo_mhz+(g.band==="5"?4:1))+" MHz"]],
+    [["Wi-Fi",String(rfSourcesIn(g.lo_mhz,g.hi_mhz).aps.length)],["802.15.4",String(rfSourcesIn(g.lo_mhz,g.hi_mhz).zs.length)],
+     ["BLE adv",rfSourcesIn(g.lo_mhz,g.hi_mhz).ble.length?"yes":"—"]]);
+  const grouped=sortR==="unexpl";
+  let list="";
+  if(grouped){let last=null;rows.forEach(g=>{const k=rgRank(g);if(k!==last){last=k;
+    const n=rows.filter(x=>rgRank(x)===k).length;
+    list+='<div class="grphdr'+(k===0?" caution":"")+'">'+["Unexplained","Possibly wide Wi-Fi","Explained"][k]+" — "+n+"</div>";}list+=card(g);});}
+  else list=rows.map(card).join("");
+  el.innerHTML=h+sortBar(R_SORTS,sortR,"sr")+'<div class="dlist">'+list+"</div>";
+  $("sr").onchange=e=>{sortR=e.target.value;renderRf();};
+  wireCards(el,rows,rgDetail);
+  el.querySelectorAll("[data-rg]").forEach(n=>n.onclick=()=>gotoDevice("s-rf",n.dataset.rg));
+}
+function rgRank(g){return g.explained?2:g.possibly_wide?1:0;}
+function FRSPEC(b){const x=M.rfSpec.get(b);return x?x.rec:null;}
+function rgDetail(g){
+  const src=rfSourcesIn(g.lo_mhz,g.hi_mhz);
+  let h='<div class="small">'+g.lo_mhz+"–"+g.hi_mhz+" MHz was busy in "+esc(g.busy_pct)+
+    "% of sweeps at its busiest point, peak "+esc(g.peak_db)+" dB above the receiver's zero.</div>";
+  h+='<div class="ev"><b>Wi-Fi APs on these frequencies:</b> '+(src.aps.length?src.aps.slice(0,10).map(a=>
+    macLink(a.bssid,"wifi")+" "+esc(ssidPlain(a))+" ch"+esc(a.channel)+" "+esc(a.rssi)+" dBm").join(" · ")+
+    (src.aps.length>10?" · +"+(src.aps.length-10)+" more":""):'<span class="dim">none</span>')+"</div>";
+  if(src.zs.length)h+='<div class="ev"><b>802.15.4 networks here:</b> '+src.zs.map(zLink).join(" · ")+"</div>";
+  if(src.ble.length)h+='<div class="ev"><b>BLE advertising channel'+(src.ble.length>1?"s":"")+":</b> "+
+    src.ble.join(", ")+' MHz · <a style="cursor:pointer" data-go="ble" data-tab="s-ble">'+src.nble+" BLE devices heard</a></div>";
+  if(!g.explained&&g.possibly_wide)h+='<div class="why">No 20 MHz channel heard here, but '+esc(g.possibly_wide)+
+    " would cover it if it runs a 40/80 MHz channel. The scan does not record channel width, so this stays a possibility.</div>";
+  if(!g.explained&&!g.possibly_wide)h+='<div class="why">Nothing the survey heard sits on these frequencies. Candidates: a device that '+
+    "does not use Wi-Fi, BLE or 802.15.4 (cordless phone, video sender, baby monitor, microwave oven), a Wi-Fi network "+
+    "too far away to decode but close enough to warm the band, or the receiver's own spur. One survey is not proof; "+
+    "a second one in the same place tells a fixture from a passer-by.</div>";
+  h+='<div class="small dim">Links are suggestions from frequency overlap, not identifications.</div>';
+  return h+kvGrid(g);
+}
+
+function rfChart(band){
+  const sp=FRSPEC(band);if(!sp||!Array.isArray(sp.peak_db))return "";
+  const n=sp.peak_db.length,W=600,H=130,top=8,base=100;
+  const f0=sp.f0_mhz,st=sp.step_mhz,f1=f0+st*(n-1);
+  const x=f=>((f-f0)/(f1-f0||1))*W;
+  const lo=Math.min(...sp.peak_db,sp.floor_db),hi=Math.max(...sp.peak_db,sp.floor_db+10);
+  const y=v=>base-(v-lo)/((hi-lo)||1)*(base-top);
+  let svg='<svg class="rfchart" viewBox="0 0 '+W+" "+H+'" preserveAspectRatio="none" role="img" aria-label="'+band+' GHz spectrum">';
+  for(const g of FR.filter(g=>g.band===band))
+    svg+='<rect data-rg="'+rgId(g)+'" class="'+(g.explained||g.possibly_wide?"rgx":"rgu")+'" x="'+x(g.lo_mhz).toFixed(1)+'" y="'+top+
+      '" width="'+Math.max(2,x(g.hi_mhz+st)-x(g.lo_mhz)).toFixed(1)+'" height="'+(base-top)+'"><title>'+g.lo_mhz+"–"+g.hi_mhz+
+      " MHz, "+(g.explained?"explained: "+g.explained_by:"unexplained")+"</title></rect>";
+  sp.busy_pct.forEach((b,i)=>{if(b>0)svg+='<rect class="bz" x="'+x(f0+i*st).toFixed(1)+'" y="'+(base-b*0.3).toFixed(1)+
+    '" width="'+Math.max(1,W/n-0.5).toFixed(1)+'" height="'+(b*0.3).toFixed(1)+'"/>';});
+  svg+='<polyline class="pk" points="'+sp.peak_db.map((v,i)=>x(f0+i*st).toFixed(1)+","+y(v).toFixed(1)).join(" ")+'"/>';
+  svg+='<line class="fl" x1="0" x2="'+W+'" y1="'+y(sp.floor_db).toFixed(1)+'" y2="'+y(sp.floor_db).toFixed(1)+'"/>';
+  const aps=[...M.wifi.values()].map(v=>v.rec).filter(a=>band==="5"?a.band_5g:!a.band_5g);
+  const seen=new Map();aps.forEach(a=>{const f=wifiMhz(a);seen.set(f,(seen.get(f)||0)+1);});
+  for(const [f,c] of seen)if(f>=f0&&f<=f1)svg+='<line class="ap" x1="'+x(f).toFixed(1)+'" x2="'+x(f).toFixed(1)+
+    '" y1="'+(base+2)+'" y2="'+(base+12)+'"><title>'+c+" Wi-Fi AP"+(c>1?"s":"")+" at "+f+" MHz</title></line>";
+  if(band==="2.4")for(const z of FZ){const f=zMhz(z);svg+='<circle class="zm" cx="'+x(f).toFixed(1)+'" cy="'+(base+7)+'" r="3"><title>'+
+    esc(zKind(z))+" PAN "+esc(String(z.pan).toUpperCase())+" ch"+z.channel+"</title></circle>";}
+  const ticks=band==="5"?[5200,5300,5400,5500,5600,5700,5800]:[2400,2420,2440,2460,2480,2500];
+  for(const t of ticks)if(t>=f0&&t<=f1)svg+='<text x="'+x(t).toFixed(1)+'" y="'+(H-2)+'" class="tk">'+t+"</text>";
+  svg+="</svg>";
+  return '<div class="rfwrap"><div class="small"><b>'+band+' GHz</b> <span class="dim">line = strongest seen · bars = how often busy · '+
+    'ticks = Wi-Fi APs · dots = 802.15.4 · shading = regions (orange unexplained)</span></div>'+svg+"</div>";
 }
 
 function renderBle(){
@@ -5880,7 +6163,7 @@ function pcapRun(b){
 
 function hlJson(obj){
   const j=JSON.stringify(obj,null,1);
-  const re=/("(?:\\.|[^"\\])*")(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
+  const re=/(\x22(?:\\.|[^\x22\\])*\x22)(\s*:)?|\b(true|false|null)\b|(-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?)/g;
   let out="",last=0,m;
   while((m=re.exec(j))){
     out+=esc(j.slice(last,m.index));
@@ -5922,14 +6205,14 @@ function renderRaw(){
   sel.onchange=show;show();
 }
 
-const ALL_SECS=["s-banner","s-wifi","s-ble","s-clusters","s-trackers",
+const ALL_SECS=["s-banner","s-wifi","s-ble","s-ieee154","s-rf","s-clusters","s-trackers",
   "s-alerts","s-privacy","s-channel","s-compare","s-raw","s-drones"];
 let curTab="s-banner";
-// Declared here, not beside the rest of the 124e compare code below: renderNav
-// reads it, and renderNav runs during the data-island load — which is earlier in
-// this script than the compare block, so a `let` down there is still in its
-// temporal dead zone and throws.
-let CMP=null;               // {A,B,appeared,gone,changed,rotating,changes}
+
+
+
+
+let CMP=null;               
 let CMPBUCKET="appeared";
 function availPrivacy(){return PRIV.filter(p=>M.logs[p.k]).length;}
 
@@ -5941,22 +6224,36 @@ function showTab(){
   if(curTab==="s-compare")renderCompare();
   window.scrollTo(0,0);
 }
-function renderNav(){
 
-  const secs=[
+
+
+
+
+
+function tabSecs(){
+  return [
     ["s-banner","Summary",0,1],
     ["s-wifi","Wi-Fi",FW.length,1],
     ["s-ble","BLE",FB.length,1],
+    ["s-ieee154","802.15.4",FZ.length,M.rfSurvey?1:0],
+    ["s-rf","RF energy",FR.length,M.rfSurvey?1:0],
     ["s-clusters","Clusters",FC.length,1],
     ["s-trackers","Trackers",FT.length,1],
     ["s-alerts","Notices",FA.length,1],
     ["s-privacy","Privacy",availPrivacy(),1],
     ["s-channel","Channels",0,1],
-    // Only offered once two captures are actually loaded to compare (124e).
+    
     ["s-compare","Compare",CMP?CMP.changes:0,CMP?1:0],
     ["s-raw","Raw",M.total,1],
     ["s-drones","Drones",FD.length],
   ];
+}
+function tabLabel(id){
+  const r=tabSecs().find(s=>s[0]===id);
+  return r?r[1]:null;
+}
+function renderNav(){
+  const secs=tabSecs();
   const shown=secs.filter(s=>s[3]||s[2]>0);
   if(!shown.some(s=>s[0]===curTab))curTab=shown[0][0];
   let h="";
@@ -5970,8 +6267,8 @@ function renderNav(){
   showTab();
 }
 
-// Phase 113f — delegated so a data-go link works wherever it is rendered,
-// including inside a card detail that did not exist when the section was wired.
+
+
 document.addEventListener("click",e=>{
   const a=e.target.closest&&e.target.closest("a[data-go]");
   if(!a||!a.dataset.tab)return;
@@ -5995,7 +6292,7 @@ function gotoCluster(g,i){
   if(tb&&!tb.classList.contains("act"))tb.click();
   const tile=root.querySelector('.ctile[data-g="'+g+'"][data-i="'+i+'"]');
   if(tile)tile.scrollIntoView({block:"center"});
-  // Open the detail popup for this cluster (repoints it if one is already up).
+  
   openClusterModal(g,i);
 }
 
@@ -6110,9 +6407,9 @@ function readFilters(){
   F.threat=$("f-threat").value;
   F.band=$("f-band").value;F.channel=$("f-channel").value;
   F.q=$("q").value.trim().toLowerCase();
-  // The address-privacy filter has no control in the bar (it is only ever set by an
-  // RF Spectrum drill-in), so clear it whenever the user touches the bar — otherwise
-  // "Clear all filters" would leave an invisible filter running.
+  
+  
+  
   F.addr="";F.sec="";F.mix="";
 }
 function updateBar(){
@@ -6132,32 +6429,113 @@ $("q").oninput=onFilterChange;
 FSEL.forEach(id=>$(id).onchange=onFilterChange);
 $("ftog").onclick=()=>$("filters").classList.toggle("open");
 
-const SC_TAB_LABELS={"s-banner":"Summary","s-wifi":"Wi-Fi","s-ble":"BLE",
-  "s-clusters":"Clusters","s-trackers":"Trackers","s-alerts":"Notifications",
-  "s-privacy":"Privacy","s-channel":"Channels","s-raw":"Raw","s-drones":"Drones"};
+ 
+const SC_HOTLIST_KEY="sc-hotlist";
 const SC_HOTLIST_DEFAULT=["s-wifi","s-ble","s-clusters","s-channel"];
 function readHotlist(){
   let ids=null;
-  try{const v=JSON.parse(localStorage.getItem("sc-hotlist"));
-    if(Array.isArray(v))ids=v.filter(id=>SC_TAB_LABELS[id]);}catch(e){}
+  
+  
+  
+  try{const v=JSON.parse(localStorage.getItem(SC_HOTLIST_KEY));
+    if(Array.isArray(v))ids=v.filter(id=>tabLabel(id));}catch(e){}
   return (ids&&ids.length)?ids:SC_HOTLIST_DEFAULT;
+}
+function writeHotlist(ids){
+  try{localStorage.setItem(SC_HOTLIST_KEY,JSON.stringify(ids));}catch(e){}
+}
+function resetHotlist(){
+  try{localStorage.removeItem(SC_HOTLIST_KEY);}catch(e){}
 }
 const hmenu=$("hotmenu");
 function buildHotmenu(){
+  
+  
+  
+  
+  const av={};for(const [id,,n,always] of tabSecs())av[id]=!!(always||n>0);
   hmenu.innerHTML=readHotlist().map(id=>
     '<button type="button" role="menuitem" data-h="'+id+'"'+
-    (id===curTab?' class="act"':"")+">"+esc(SC_TAB_LABELS[id])+"</button>").join("");
+    ' class="'+(id===curTab?"act":"")+(av[id]?"":" nodata")+'"'+
+    (av[id]?"":' title="No data for this tab in this capture"')+">"+
+    esc(tabLabel(id))+"</button>").join("")+
+    '<button type="button" role="menuitem" class="hotedit" data-hotedit="1">'+
+    "Edit this list</button>";
 }
 $("hotbtn").onclick=()=>{
   if(hmenu.hidden)buildHotmenu();
   hmenu.hidden=!hmenu.hidden;
   $("hotbtn").setAttribute("aria-expanded",hmenu.hidden?"false":"true");
 };
+function hotClose(){
+  hmenu.hidden=true;$("hotbtn").setAttribute("aria-expanded","false");
+}
 hmenu.onclick=e=>{
+  if(e.target.closest("[data-hotedit]")){hotClose();hotEditOpen();return;}
   const b=e.target.closest("[data-h]");if(!b)return;
   curTab=b.dataset.h;showTab();
-  hmenu.hidden=true;$("hotbtn").setAttribute("aria-expanded","false");
+  hotClose();
 };
+
+
+
+
+(function(){
+  const btn=$("hotbtn");let t=null,fired=false;
+  const start=()=>{fired=false;t=setTimeout(()=>{fired=true;hotClose();hotEditOpen();},600);};
+  const stop=()=>{if(t)clearTimeout(t);t=null;};
+  btn.addEventListener("pointerdown",start);
+  ["pointerup","pointerleave","pointercancel"].forEach(ev=>btn.addEventListener(ev,stop));
+  
+  
+  btn.addEventListener("click",e=>{if(fired){e.stopImmediatePropagation();fired=false;}},true);
+})();
+
+function hotEditOpen(){
+  const cur=readHotlist();
+  const body='<div class="epslbl">Choose which tabs the corner button offers. '+
+    "They appear in the order below, and the choice is remembered in this "+
+    "browser.</div>"+
+    '<div id="hot-list">'+tabSecs().map(([id,label,n,always])=>{
+      const on=cur.indexOf(id)>=0, avail=!!(always||n>0);
+      return '<label class="hotrow'+(avail?"":" off")+'">'+
+        '<input type="checkbox" data-hot="'+id+'"'+(on?" checked":"")+">"+
+        "<span>"+esc(label)+"</span>"+
+        '<em>'+(avail?(n>0?n+" rows":"always shown"):"nothing in this capture")+
+        "</em></label>";
+    }).join("")+"</div>"+
+    '<div class="epsub" id="hot-msg"></div>'+
+    '<button type="button" class="hotreset" id="hot-reset">Reset to defaults</button>';
+
+  openSheet("Quick tabs",body,sh=>{
+    const msg=sh.querySelector("#hot-msg");
+    const boxes=()=>Array.from(sh.querySelectorAll("input[data-hot]"));
+    const save=cb=>{
+      
+      
+      const ids=boxes().filter(b=>b.checked).map(b=>b.dataset.hot);
+      if(!ids.length){
+        
+        
+        
+        if(cb)cb.checked=true;
+        msg.textContent="Keep at least one tab.";
+        return;
+      }
+      writeHotlist(ids);
+      msg.textContent=ids.length+" tab"+(ids.length===1?"":"s")+" on the menu.";
+      buildHotmenu();
+    };
+    boxes().forEach(b=>b.onchange=()=>save(b));
+    sh.querySelector("#hot-reset").onclick=()=>{
+      resetHotlist();
+      const d=readHotlist();
+      boxes().forEach(b=>{b.checked=d.indexOf(b.dataset.hot)>=0;});
+      msg.textContent="Back to the default four.";
+      buildHotmenu();
+    };
+  });
+}
 
 $("navtog").onclick=()=>{
   const c=document.body.classList.toggle("nav-collapsed");
@@ -6227,29 +6605,29 @@ function download(name,text,mime){
   setTimeout(()=>URL.revokeObjectURL(u),1500);
 }
 
-// ---------- Phase 86: multi-format export ----------
-// Everything here works on the records already loaded in this browser tab; the
-// friendlier formats (CSV/WiGLE) are honest lossy summaries of the same rows the
-// report shows, and never invent location the capture did not carry.
+
+
+
+
 function expBase(){
   const sid=(M&&M.header&&M.header.session&&M.header.session.session_id)||"capture";
   return "sniffcheck-"+sid+(filterActive()?"-filtered":"");
 }
-// A walk (Sniff Walk / Walk Pup) is single-scan-ineligible for WDGWars upload.
+
 function expIsWalk(){
   if(RAW_RECS.some(r=>r&&r.type==="pup_walk"))return true;
   return RAW_RECS.some(r=>r&&(r.type==="wifi_ap"||r.type==="ble_device")&&r.source==="walk");
 }
-// Served from the device SoftAP (http, no uplink) vs. a saved report opened
-// standalone (file://, the browser has its own internet). WDGWars upload needs
-// the latter, since the AP page can't reach wdgwars.pl.
+
+
+
 function expServedByDevice(){return location.protocol!=="file:"&&deviceOnline();}
 
 function csvEsc(v){
   const s=v==null?"":String(v);
-  return /[",\r\n]/.test(s)?'"'+s.replace(/"/g,'""')+'"':s;
+  return /[\x22,\r\n]/.test(s)?'"'+s.replace(/\x22/g,'""')+'"':s;
 }
-// Flatten the current filtered Wi-Fi + BLE (+ tracker/drone) view into simple rows.
+
 function expRows(){
   const rows=[];
   for(const r of FW)rows.push({type:"Wi-Fi",name:r.ssid||"",mac:r.bssid||"",
@@ -6277,8 +6655,8 @@ function toSummaryCSV(){
   return lines.join("\r\n")+"\r\n";
 }
 
-// WiGLE / WigleWifi-1.6 CSV — same column contract dp_wigle.c writes on the X4,
-// so device-scan exports land in WiGLE/WDGWars the same way walk exports do.
+
+
 const WIGLE_PRE="WigleWifi-1.6,appRelease=1.31.0,model=SniffCheck-C5,"+
   "release=1.31.0,device=esp32c5,display=st7735,board=t-dongle-c5,brand=SniffCheck";
 const WIGLE_COLS="MAC,SSID,AuthMode,FirstSeen,Channel,Frequency,RSSI,"+
@@ -6315,15 +6693,15 @@ function toWigleCSV(loc){
     const type=r.type==="Wi-Fi"?"WIFI":"BLE";
     lines.push([csvEsc(r.mac),csvEsc(r.name),csvEsc(wigleAuth(r.auth,r.type)),ts,
       r.channel||"",chanFreq(Number(r.channel),r.band==="5GHz"),
-      typeof r.rssi==="number"?r.rssi:"",lat,lon,"","",""/*RCOIs*/,
+      typeof r.rssi==="number"?r.rssi:"",lat,lon,"","","" ,
       csvEsc(r.vendor),type].join(","));
   }
   return lines.join("\r\n")+"\r\n";
 }
 
-// Save the rendered report as one self-contained offline HTML file: clone this
-// document, drop transient overlays, and seed the data island so it reloads the
-// exact records on open. No external assets — everything is already inline.
+
+
+
 function saveReportHTML(){
   const jsonl=RAW_RECS.map(r=>JSON.stringify(r)).join("\n");
   const doc=document.documentElement.cloneNode(true);
@@ -6337,14 +6715,14 @@ function saveReportHTML(){
   download(expBase()+".html",html,"text/html");
 }
 
-// WDGWars API key lives only in this browser (localStorage), never in exports.
+
 const WDG_KEY="sc-wdgwars-key";
 function wdgKeyGet(){try{return localStorage.getItem(WDG_KEY)||"";}catch(e){return "";}}
 function wdgKeySet(k){try{k?localStorage.setItem(WDG_KEY,k):localStorage.removeItem(WDG_KEY);}catch(e){}}
 function wdgKeyMask(k){return k&&k.length>4?"key ending …"+k.slice(-4):"linked";}
 
-// ---- export menu UI ----
-// #expov / #expsheet live after this script in the DOM, so they don't exist at
+
+
 
 let expov=null,expsheet=null;
 let expLoc=null; 
@@ -7382,6 +7760,7 @@ function fetchArchive(id){
 <div id="locov" hidden><div id="locsheet" role="dialog" aria-modal="true" aria-label="Locate device"></div></div>
 <div id="clov" hidden><div id="clsheet" role="dialog" aria-modal="true" aria-label="Cluster detail"></div></div>
 <div id="epov" hidden><div id="epsheet" role="dialog" aria-modal="true" aria-label="Detail"></div></div>
+<div id="tourov" hidden><div id="tourbox" role="dialog" aria-modal="true" aria-label="Getting started"></div></div>
 <div id="rcov"><div id="rcbox">
   <h3 id="rctitle">Scan running</h3>
   <div class="rcmsg" id="rcmsg"></div>
@@ -7389,5 +7768,129 @@ function fetchArchive(id){
   <div id="rcbar"><i id="rcbarf"></i></div>
   <button id="rcbtn" disabled onclick="rcReconnect()">Reconnect &amp; refresh</button>
 </div></div>
+<script>
+ 
+const TOUR_KEY="sc-tour-done";
+const TOUR=[
+ {ic:"ic-home",t:"Welcome to your scan report",
+  b:"This is everything a SniffCheck device heard while it was scanning: the "+
+    "Wi-Fi networks and Bluetooth devices around it, what it could work out "+
+    "about each one, and why.\n\n"+
+    "It is all passive. Nothing here was probed, joined or transmitted at."},
+ {ic:"ic-nic",t:"Tabs, and the corner button",
+  b:"The bar at the top switches between views — Wi-Fi, BLE, Clusters, "+
+    "Privacy, Trackers, Drones and the rest. A tab that has no data hides "+
+    "itself rather than showing you an empty page.\n\n"+
+    "The button in the bottom-right corner is a shortcut menu to the tabs you "+
+    "use most."},
+ {ic:"ic-signal",t:"The summary comes first",
+  b:"The top of the page is a summary built from blocks: signal spread, "+
+    "channel use, vendor landscape, device mix and more.\n\n"+
+    "You can add, remove and reorder those blocks. A block with no data says "+
+    "what it is waiting for instead of quietly disappearing."},
+ {ic:"ic-wifi",t:"Every result opens up",
+  b:"Each device is a card. Click it — or the ▾ on its right — and it expands "+
+    "to show everything on record for it: the raw fields, the vendor, how many "+
+    "scans it appeared in, and the evidence behind any finding.\n\n"+
+    "The raw record at the bottom is exactly what the device wrote. Nothing "+
+    "is hidden from you."},
+ {ic:"ic-alert",t:"Why something is flagged",
+  b:"A flagged device always comes with the rules that fired — named, with a "+
+    "sentence each, and a severity.\n\n"+
+    "There is no score without the reasons behind it. If you disagree with a "+
+    "finding, the rule that made it is right there to disagree with."},
+ {ic:"ic-privacy",t:"Privacy",
+  b:"The Privacy tab is organised by kind of leak: remembered network names in "+
+    "probe requests, sequence counters that defeat MAC randomisation, IE "+
+    "fingerprints, Hotspot 2.0 queries, and nearby client devices.\n\n"+
+    "Each one explains what it is, what it means, and what you can actually "+
+    "do about it."},
+ {ic:"ic-tracker",t:"Trackers",
+  b:"Personal trackers are reported from what they broadcast, never guessed "+
+    "from a device name.\n\n"+
+    "The field that matters is whether a tracker is separated from its owner. "+
+    "One sitting with its owner is a tracker doing its job."},
+ {ic:"ic-chain",t:"Clusters",
+  b:"Clusters group devices that evidence says belong together — the same "+
+    "network on several radios, one radio serving several networks, or the "+
+    "same physical device seen across scans.\n\n"+
+    "Click a cluster to see its members, and any member to open it."},
+ {ic:"ic-signal",t:"Zigbee, Thread and RF energy",
+  b:"After a full survey, two more tabs appear. Zigbee/Thread lists the "+
+    "802.15.4 networks heard, with the Wi-Fi each one shares air with and any "+
+    "network it is likely paired with. RF energy shows the 2.4 and 5 GHz "+
+    "spectrum and every busy region, linked to the networks that explain it.\n\n"+
+    "Energy nothing explains is flagged as such, never guessed at. The links are "+
+    "suggestions from frequency and signal strength, and say so."},
+ {ic:"ic-privacy",t:"Filters and search",
+  b:"The filter bar narrows every view at once: by band, channel, vendor, "+
+    "device class, threat level or free text.\n\n"+
+    "The Quick chips are one-tap versions of the filters people reach for "+
+    "most. Clear them and everything comes back — nothing is ever dropped."},
+ {ic:"ic-download",t:"Taking it with you",
+  b:"Export gives you this report as a self-contained HTML file, a PDF via "+
+    "print, or the raw JSON.\n\n"+
+    "Generate report builds a tailored version — pick the sections you want "+
+    "and it writes a navigable document around them."},
+ {ic:"ic-gear",t:"That is the tour",
+  b:"You can run it again from the ? button at any time.\n\n"+
+    "One last thing worth knowing: this report says when it does not know "+
+    "something. An empty panel is usually telling you what it is waiting "+
+    "for — it is worth reading rather than scrolling past."}
+];
+let tourStep=0;
+function tourDone(){try{return localStorage.getItem(TOUR_KEY)==="1";}catch(e){return true;}}
+function tourMark(){try{localStorage.setItem(TOUR_KEY,"1");}catch(e){}}
+function tourClose(){tourMark();const o=$("tourov");if(o)o.hidden=true;}
+function tourGo(n){
+  if(n<0)return;
+  if(n>=TOUR.length){tourClose();return;}
+  tourStep=n;tourRender();
+}
+function tourRender(){
+  const box=$("tourbox"),ov=$("tourov");
+  if(!box||!ov)return;
+  const s=TOUR[tourStep],last=tourStep===TOUR.length-1;
+  box.innerHTML='<h3><svg aria-hidden="true"><use href="#'+s.ic+'"/></svg>'+esc(s.t)+"</h3>"+
+    '<div class="tourbody">'+esc(s.b)+"</div>"+
+    '<div class="tourdots">'+TOUR.map((_,i)=>'<i'+(i===tourStep?' class="on"':"")+"></i>").join("")+"</div>"+
+    '<div class="tourpos">'+(tourStep+1)+" of "+TOUR.length+"</div>"+
+    '<div class="touract">'+
+      (tourStep>0?'<button data-tour="prev">Back</button>':"")+
+      '<button class="prim" data-tour="next">'+(last?"Start reading":"Next")+"</button>"+
+      '<button data-tour="skip">Skip</button>'+
+    "</div>";
+  box.querySelectorAll("[data-tour]").forEach(b=>b.onclick=()=>{
+    const a=b.dataset.tour;
+    if(a==="next")tourGo(tourStep+1);
+    else if(a==="prev")tourGo(tourStep-1);
+    else tourClose();
+  });
+  ov.hidden=false;box.scrollTop=0;
+}
+function tourStart(){tourStep=0;tourRender();}
+
+
+addEventListener("keydown",e=>{
+  const o=$("tourov");
+  if(e.key==="Escape"&&o&&!o.hidden)tourClose();
+});
+
+
+
+(function(){
+  const b=document.createElement("button");
+  b.className="hotbtn";b.type="button";b.id="helpbtn";
+  b.title="Getting started";b.setAttribute("aria-label","Getting started");
+  b.style.bottom="66px";b.style.width="34px";b.style.height="34px";
+  b.innerHTML='<svg viewBox="0 0 24 24" aria-hidden="true"><text x="12" y="17.5" '+
+    'text-anchor="middle" font-size="16" font-weight="900" fill="currentColor">?</text></svg>';
+  b.onclick=tourStart;
+  document.body.appendChild(b);
+})();
+
+
+if(!tourDone())setTimeout(tourStart,600);
+</script>
 </body>
 </html>
