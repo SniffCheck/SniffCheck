@@ -1,4 +1,4 @@
-set(board_dir  "${CMAKE_CURRENT_SOURCE_DIR}/../../../sniffcheck-wsc5/main")
+set(board_dir  "${CMAKE_CURRENT_SOURCE_DIR}/../../wifi-bt/main")
 set(engine_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../../main")
 idf_component_register(
     SRCS "lcd.c" "sniff.c" "${board_dir}/wsc5_board.c"

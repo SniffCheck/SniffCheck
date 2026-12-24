@@ -76,11 +76,19 @@ def build(src_path, out_dir):
  * The viewer is embedded as two raw-deflate halves around a runtime data
  * island; see the script header for the stream layout.
  */
+#pragma once
 
+#define VIEWER_GZ_HEAD_RAW_LEN  {len(head)}u
+#define VIEWER_GZ_HEAD_RAW_CRC  0x{zlib.crc32(head):08x}u
+#define VIEWER_GZ_TAIL_RAW_LEN  {len(tail)}u
+#define VIEWER_GZ_TAIL_RAW_CRC  0x{zlib.crc32(tail):08x}u
 
 /* Uncompressed size of the document with an empty island — what /viewer sends. */
+#define VIEWER_GZ_SHELL_RAW_LEN ({len(head)}u + {len(tail)}u)
 
 /* For the build log / space_budget.md. */
+#define VIEWER_GZ_SRC_LEN       {len(src)}u
+#define VIEWER_GZ_EMBEDDED_LEN  ({len(head_z)}u + {len(tail_z)}u)
 """
     with open(meta_p, "w") as f:
         f.write(meta)
