@@ -12,9 +12,7 @@ and nothing leaves the device.
 
 | On the device | The first-run tour | On your phone |
 |:---:|:---:|:---:|
-| <a href="docs/media/device.mp4"><img src="docs/media/device.gif" width="250" alt="A scan, changing the theme, opening clusters, and launching the hotspot"></a> | <a href="docs/media/tour.mp4"><img src="docs/media/tour.gif" width="250" alt="The walkthrough: pick a theme, set it up, name the pup, run a first scan"></a> | <a href="docs/media/webapp.mp4"><img src="docs/media/webapp.gif" width="210" alt="The web app: dashboard, themes, Wi-Fi, Bluetooth, clusters, trackers and export"></a> |
-
-Click a clip for the full-quality video.
+| <img src="docs/media/device.gif" width="250" alt="A scan, changing the theme, opening clusters, and launching the hotspot"> | <img src="docs/media/tour.gif" width="250" alt="The walkthrough: pick a theme, set it up, name the pup, run a first scan"> | <img src="docs/media/webapp.gif" width="210" alt="The web app: dashboard, themes, Wi-Fi, Bluetooth, clusters, trackers and export"> |
 
 **The device clips were recorded in privacy mode.** It covers personal details
 on the screen with solid blocks, so you can film or stream your device without
