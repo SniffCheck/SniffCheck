@@ -1,10 +1,20 @@
 # SniffCheck
 
+**Disclaimer:** *This project has nothing in it that hasn't been done before. There are tons of amazing developers out there who have innovated and broke ground in this space well before the idea of SniffCheck was inspired. There was a good amount of AI use in the development of this project and that's not for everyone, please go and support the projects listed in CREDITS.md, they've got great communities around them and really are the ones making a difference in educating the normies on RF awareness. SniffCheck is just our twist and we like it and have learned a ton making it. The goal isn't to steal credit or pretend to be a developer. When I decided to take `B4YC` from being a python program to being a firmware on a microcontroller I reached out to some buddies and used the tools I had to help me make that idea a reality.*
+
 A small, receive-only RF survey tool. It listens to the radio around you and
 tells you, in plain words, what is there: Wi-Fi networks and mesh systems,
 Bluetooth devices and trackers, Zigbee and Thread networks, and raw radio
 energy. It never transmits at anything it finds. There is no app or account,
 and nothing leaves the device.
+
+## Note from the author
+
+SniffCheck started as a quick way to do an RF check before connecting to Wi-Fi at places like coffee shops. It lived as a Python script on my Lenovo for months before I started thinking about putting it on a microcontroller.
+
+Up front: there will be no crowdfunding. At some point, I plan to make a self-funded custom PCB, and I will be open sourcing the pcb files once they're done(easyeda is kicking my butt), this project will always be open source.
+
+Some parts of SniffCheck were built with help from friends and AI along the way. Shout out to DCS, Dead Coder Society. Open issues if you find problems or have questions, and take a look at the [Credits](CREDITS.md). The devs listed there are the GOATS of the RF microcontroller world who inspired this project through their work.
 
 ## Boards
 
