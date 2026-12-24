@@ -360,6 +360,18 @@ blue_uas_cleared:
   - "Air6 System GmbH"
 
 bt_company_overrides:
+  - id: 0x01AB
+    class: smart_glasses
+  - id: 0x058E
+    class: smart_glasses
+  - id: 0x0D53
+    class: smart_glasses
+  - id: 0x03C2
+    class: smart_glasses
+  - id: 0x060C
+    class: smart_glasses
+  - id: 0x10F9
+    class: smart_glasses
   - id: 0x0E29
     class: investigation
   - id: 0x0822
@@ -407,6 +419,10 @@ bt_company_overrides:
     class: vehicle
 
 uuid16_classes:
+  - uuid: 0xFD5F
+    class: smart_glasses
+  - uuid: 0xFE45
+    class: smart_glasses
   - uuid: 0xFEED
     class: tracker
   - uuid: 0xFEEC

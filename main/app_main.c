@@ -1331,7 +1331,10 @@ static void survey_handoff(uint8_t action)
     display_scan_walk_frame(display_scan_walk_x_min(), false, 0);
     display_flush();
     led_apply(128, 0, 128, 8);
+    display_keep_for_hop();
     s_pick_failed = !wsc5_survey_start_sel(action, sdr, zb);
+    display_keep_undo();
+    display_set_brightness_percent(s_brightness_steps[s_screen_brightness_idx]);
     s_pick_custom = false;
     s_ui_mode = UI_MODE_SCAN_PICK;
     render_ui_locked();
@@ -2249,6 +2252,7 @@ static const ble_class_row_t s_ble_class_rows[] = {
     { EUI_CLASS_TABLET,           "Tablets"   },
     { EUI_CLASS_LAPTOP,           "Laptops"   },
     { EUI_CLASS_WEARABLE,         "Wearables" },
+    { EUI_CLASS_SMART_GLASSES,    "Glasses"   },
     { EUI_CLASS_AUDIO,            "Audio"     },
     { EUI_CLASS_TRACKER,          "Trackers"  },
     { EUI_CLASS_DRONE,            "Drones"    },
@@ -4244,6 +4248,7 @@ static void pup_count_class(uint8_t cls, pup_scan_stats_t *st)
     case EUI_CLASS_TABLET:
     case EUI_CLASS_MOBILE:           st->phone++;    break;
     case EUI_CLASS_LAPTOP:           st->laptop++;   break;
+    case EUI_CLASS_SMART_GLASSES:
     case EUI_CLASS_WEARABLE:         st->wearable++; break;
     case EUI_CLASS_AUDIO:            st->audio++;    break;
     case EUI_CLASS_MEDICAL:          st->medical++;  break;
@@ -5254,17 +5259,74 @@ static void log_full_scan_dump(const ap_score_t *scores, uint16_t score_count,
 
 static void render_sleep_locked(bool force);
 
+static struct { int x, dir, frame, lane, lane_n; } s_dog = { .dir = +1 };
+
+static void dog_home(void)
+{
+    s_dog.x = display_scan_walk_x_min(); s_dog.dir = +1;
+    s_dog.frame = 0; s_dog.lane = 0; s_dog.lane_n = 0;
+}
+
+static void dog_step(void)
+{
+    const int step = 6, xmin = display_scan_walk_x_min(), xmax = display_scan_walk_x_max();
+    const int lanes = display_sniff_lanes();
+    display_sniff_frame(s_dog.lane, s_dog.x, s_dog.dir < 0, s_dog.frame);
+    s_dog.frame ^= 1;
+    if (s_dog.dir > 0 ? s_dog.x >= xmax : s_dog.x <= xmin) {
+
+        int next;
+        if (++s_dog.lane_n < lanes) next = s_dog.lane_n;
+        else if (lanes > 1) { next = (int)(esp_random() % (uint32_t)(lanes - 1)); if (next >= s_dog.lane) next++; }
+        else next = 0;
+        if (next != s_dog.lane) display_sniff_clear_lane(s_dog.lane);
+        s_dog.lane = next;
+        s_dog.dir = -s_dog.dir;
+        s_dog.x = s_dog.dir > 0 ? xmin : xmax;
+        s_dog.frame = 0;
+    } else {
+        s_dog.x += s_dog.dir * step;
+        if (s_dog.x > xmax) s_dog.x = xmax;
+        if (s_dog.x < xmin) s_dog.x = xmin;
+    }
+}
+
+#if SC_ON_PLATFORM
+
+static volatile uint8_t s_hop_dog;
+static void hop_dog_task(void *arg)
+{
+    (void)arg;
+    while (s_hop_dog == 1) { dog_step(); display_flush(); vTaskDelay(pdMS_TO_TICKS(160)); }
+    s_hop_dog = 0;
+    vTaskDelete(NULL);
+}
+
+static void hop_dog_begin(void)
+{
+    sc_dog_t d;
+    if (!sc_plat_screen_kept(&d)) return;
+    dog_home();
+    if (d.lane < display_sniff_lanes()) {
+        s_dog.x = d.x; s_dog.dir = d.dir; s_dog.frame = d.frame; s_dog.lane = d.lane; s_dog.lane_n = d.lane_n;
+    }
+    display_sniff_frame(s_dog.lane, s_dog.x, s_dog.dir < 0, s_dog.frame);
+    display_scan_stage_static("WiFi");
+    display_flush();
+    s_hop_dog = 1;
+    if (xTaskCreate(hop_dog_task, "sc_hopdog", 3072, NULL, 4, NULL) != pdPASS) s_hop_dog = 0;
+}
+
+static void hop_dog_end(void)
+{
+    if (s_hop_dog) s_hop_dog = 2;
+    while (s_hop_dog) vTaskDelay(pdMS_TO_TICKS(10));
+}
+#endif
+
 static void scan_anim_task(void *arg)
 {
-    const int step = 6;
-    const int xmin = display_scan_walk_x_min();
-    const int xmax = display_scan_walk_x_max();
-    int x = xmin, dir = +1;
-    int sniff_frame = 0;
     int walk_div = 0;
-
-    const int lanes = display_sniff_lanes();
-    int lane = 0, lane_n = 0;
     int subj_div = 0, subj_i = 0;
     int dig_frame = 0, dig_div = 0;
     for (;;) {
@@ -5314,29 +5376,11 @@ static void scan_anim_task(void *arg)
                 } else if (!s_stage_subj[1]) {
                     subj_div = 0; subj_i = 0;
                 }
-                display_sniff_frame(lane, x, dir < 0, sniff_frame);
+                dog_step();
                 led_reassert();
-                sniff_frame ^= 1;
-                bool at_end = dir > 0 ? x >= xmax : x <= xmin;
-                if (at_end) {
-
-                    int next;
-                    if (++lane_n < lanes) next = lane_n;
-                    else if (lanes > 1) { next = (int)(esp_random() % (uint32_t)(lanes - 1)); if (next >= lane) next++; }
-                    else next = 0;
-                    if (next != lane) display_sniff_clear_lane(lane);
-                    lane = next;
-                    dir = -dir;
-                    x = dir > 0 ? xmin : xmax;
-                    sniff_frame = 0;
-                } else if (dir > 0) {
-                    x += step; if (x > xmax) x = xmax;
-                } else {
-                    x -= step; if (x < xmin) x = xmin;
-                }
             }
         } else {
-            x = xmin; dir = +1; sniff_frame = 0; lane = 0; lane_n = 0;
+            dog_home();
             s_stage_subj[1] = NULL;
             walk_div = 0; dig_frame = 0; dig_div = 0;
         }
@@ -7951,6 +7995,10 @@ void app_main(void)
     led_state_preload();
     ESP_ERROR_CHECK(led_init(SPI_HOST));
     ESP_ERROR_CHECK(display_init(SPI_HOST));
+    dog_home();
+#if SC_ON_PLATFORM
+    hop_dog_begin();
+#endif
 #if SC_HAS_TOUCH && SC_TOUCH_TASK_ENABLED
 
     if (sc_board_touch_init(SPI_HOST) != ESP_OK)
@@ -8046,7 +8094,9 @@ void app_main(void)
 #if SC_ON_PLATFORM
 
     const bool survey_back = wsc5_survey_boot_check() >= 0;
+    hop_dog_end();
     if (survey_back) {
+        s_ui_mode = UI_MODE_SCANNING;
         display_scan_stage_static("WiFi");
         display_flush();
     }

@@ -78,7 +78,15 @@ static const id_case_t s_id_cases[] = {
     { .label="iPhone name",         .kind=ID_NAME, .str="John's iPhone",    .expect="PHONE" },
 
     { .label="Meshtastic name",     .kind=ID_NAME, .str="Meshtastic_a1b2",  .expect="" },
-    { .label="Ray-Ban Meta name",   .kind=ID_NAME, .str="Ray-Ban Meta",     .expect="" },
+    { .label="Ray-Ban Meta name",   .kind=ID_NAME, .str="Ray-Ban Meta",     .expect="GLASSES" },
+    { .label="Even G2 right arm",   .kind=ID_NAME, .str="Even G2_32_R_000001", .expect="GLASSES" },
+    { .label="Even_G2 left arm",    .kind=ID_NAME, .str="Even_G2_32_L_000002", .expect="GLASSES" },
+    { .label="Even Realities CID",  .kind=ID_BT_CID, .num=0x10F9,            .expect="GLASSES" },
+    { .label="Snap CID",            .kind=ID_BT_CID, .num=0x03C2,            .expect="GLASSES" },
+    { .label="Vuzix CID",           .kind=ID_BT_CID, .num=0x060C,            .expect="GLASSES" },
+    { .label="Brilliant Frame svc", .kind=ID_UUID128,
+      .str="7A230001-5475-A6A4-654C-8431F6AD49C4",                          .expect="GLASSES" },
+    { .label="Quest is not glasses",.kind=ID_NAME, .str="Quest 3",           .expect="WEAR" },
 
     { .label="Flipper Zero name",   .kind=ID_NAME, .str="Flipper Trinity",  .expect="INVEST" },
     { .label="Marauder name",       .kind=ID_NAME, .str="ESP32 Marauder",   .expect="INVEST" },
@@ -754,6 +762,38 @@ static void run_cluster_tests(void)
         pdc_build(NULL, 0, &s_ct_ble);
         ct_check("46d-3 distant phone: proximity gate drops co-presence",
                  ct_ble_edge(0, 1) == NULL);
+    }
+
+    {
+        const uint8_t GL[6] = {0xC2,0x11,0x21,0x31,0x41,0x51};
+        const uint8_t GR[6] = {0xDA,0x61,0x71,0x81,0x91,0xA1};
+        const uint8_t GX[6] = {0xE6,0x62,0x72,0x82,0x92,0xA2};
+        memset(&s_ct_ble, 0, sizeof(s_ct_ble));
+        s_ct_ble.count = 2;
+        mk_ble(&s_ct_ble.devices[0], GL, "Even_G2_32_L_000002");
+        mk_ble(&s_ct_ble.devices[1], GR, "Even G2_32_R_000001");
+        for (int k = 0; k < 2; k++) {
+            s_ct_ble.devices[k].class_source    = BLE_CLASS_SRC_NAME_RULE;
+            s_ct_ble.devices[k].name_rule_class = EUI_CLASS_SMART_GLASSES;
+        }
+        pdc_build(NULL, 0, &s_ct_ble);
+        ct_check("glasses-1 left and right arm are one pair", ct_same_ble_cluster(0, 1));
+
+        s_ct_ble.count = 3;
+        s_ct_ble.devices[2] = s_ct_ble.devices[1];
+        mk_ble(&s_ct_ble.devices[2], GX, "Even G2_32_R_000003");
+        s_ct_ble.devices[2].class_source    = BLE_CLASS_SRC_NAME_RULE;
+        s_ct_ble.devices[2].name_rule_class = EUI_CLASS_SMART_GLASSES;
+        pdc_build(NULL, 0, &s_ct_ble);
+        ct_check("glasses-2 two rights for one left stay possible, not merged",
+                 !ct_same_ble_cluster(0, 1) && !ct_same_ble_cluster(0, 2));
+
+        s_ct_ble.count = 2;
+        mk_ble(&s_ct_ble.devices[1], GR, "Even G2_33_R_000001");
+        s_ct_ble.devices[1].class_source    = BLE_CLASS_SRC_NAME_RULE;
+        s_ct_ble.devices[1].name_rule_class = EUI_CLASS_SMART_GLASSES;
+        pdc_build(NULL, 0, &s_ct_ble);
+        ct_check("glasses-3 a different number is a different pair", !ct_same_ble_cluster(0, 1));
     }
 
     ESP_LOGI(TAG, "── vehicle grouping tests ──");

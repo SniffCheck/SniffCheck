@@ -426,6 +426,7 @@ void app_main(void)
                 printf("SURVEY done nets=%u frames=%lu\n", res.nnet, (unsigned long)res.frames);
                 print_nets();
                 fflush(stdout);
+                if (screen) sniff_keep();
                 sc_plat_survey_finish(stage, &res, sizeof(res));
                 stage = -1;
             }

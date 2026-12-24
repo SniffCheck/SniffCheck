@@ -21,6 +21,8 @@
 #include "nvs.h"
 #include "nvs_flash.h"
 #include "esp_app_desc.h"
+#include "driver/gpio.h"
+#include "soc/lp_aon_reg.h"
 
 static const char *TAG = "sc_plat";
 
@@ -150,6 +152,38 @@ void sc_plat_to_launcher(void)
     crumb_leave("launcher", "to_launcher");
     hard_restart();
 }
+
+#define KEEP_REG    LP_AON_STORE0_REG
+#define KEEP_MAGIC  0xD0600000u
+#define KEEP_MASK   0xFFF00000u
+
+void sc_plat_screen_keep(const sc_dog_t *d, int pin_bl, int pin_cs)
+{
+    uint32_t v = KEEP_MAGIC;
+    if (d) v |= (uint32_t)((d->x + 100) & 0xFF) | (d->dir > 0 ? 1u << 8 : 0) | (uint32_t)(d->frame & 1) << 9
+              | (uint32_t)(d->lane & 7) << 10 | (uint32_t)(d->lane_n > 7 ? 7 : d->lane_n) << 13;
+    if (pin_bl >= 0) gpio_hold_en((gpio_num_t)pin_bl);
+    if (pin_cs >= 0) gpio_hold_en((gpio_num_t)pin_cs);
+    REG_WRITE(KEEP_REG, v);
+}
+
+bool sc_plat_screen_kept(sc_dog_t *d)
+{
+    static uint32_t v; static bool read;
+    if (!read) {
+        read = true;
+        v = REG_READ(KEEP_REG);
+        REG_WRITE(KEEP_REG, 0);
+        if (esp_reset_reason() != ESP_RST_SW) v = 0;
+    }
+    if ((v & KEEP_MASK) != KEEP_MAGIC) return false;
+    if (d) ESP_LOGI(TAG, "screen kept across the hop (dog lane %u, x %d)", (unsigned)(v >> 10 & 7), (int)(v & 0xFF) - 100);
+    if (d) *d = (sc_dog_t){ .x = (int16_t)((int)(v & 0xFF) - 100), .dir = (v >> 8 & 1) ? 1 : -1,
+                            .frame = v >> 9 & 1, .lane = v >> 10 & 7, .lane_n = v >> 13 & 7 };
+    return true;
+}
+
+void sc_plat_screen_release(int pin) { if (pin >= 0) gpio_hold_dis((gpio_num_t)pin); }
 
 bool sc_plat_survey_get(sc_survey_t *s)
 {

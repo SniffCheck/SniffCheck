@@ -895,6 +895,7 @@ static sc_icon_id_t icon_for_class(uint8_t cls)
     case EUI_CLASS_LAPTOP:
     case EUI_CLASS_TABLET:             return SC_IC_LAPTOP;
     case EUI_CLASS_WEARABLE:           return SC_IC_WATCH;
+    case EUI_CLASS_SMART_GLASSES:      return SC_IC_GLASSES;
     case EUI_CLASS_AUDIO:              return SC_IC_AUDIO;
 
     case EUI_CLASS_ENTERPRISE_AP:      return SC_IC_ROUTER_ENT;

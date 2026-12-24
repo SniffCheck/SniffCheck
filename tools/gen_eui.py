@@ -152,7 +152,7 @@ CLASS_NAMES = [
     "automotive", "standards", "attack_signal",
     "phone", "tablet", "laptop", "audio", "access_control",
     "infrastructure", "pos_payment", "vehicle",
-    "drone", "surveillance_oui", "rogue_hw_oui",
+    "drone", "surveillance_oui", "rogue_hw_oui", "smart_glasses",
 ]
 CLASS_ID = {name: idx for idx, name in enumerate(CLASS_NAMES)}
 
@@ -695,7 +695,7 @@ def build_section_bt_uuid32(overlay, names):
     return [pack_std(u, f, c, names.offset(n)) for u, (f, c, n) in rows], STRIDE_STD
 
 APPEARANCE_CLASS = {
-    0x01: "phone", 0x02: "laptop", 0x03: "wearable", 0x07: "wearable",
+    0x01: "phone", 0x02: "laptop", 0x03: "wearable", 0x07: "smart_glasses",
     0x08: "tracker", 0x09: "tracker",
     0x0C: "medical", 0x0D: "medical", 0x0E: "medical", 0x10: "medical",
     0x29: "medical", 0x31: "medical", 0x34: "medical", 0x35: "medical",

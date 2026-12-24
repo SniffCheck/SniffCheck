@@ -87,6 +87,8 @@ typedef enum {
     EUI_CLASS_SURVEILLANCE_OUI = 26,
 
     EUI_CLASS_ROGUE_HW_OUI     = 27,
+
+    EUI_CLASS_SMART_GLASSES    = 28,
 } eui_class_t;
 
 typedef struct __attribute__((packed)) {

@@ -440,6 +440,54 @@ static void collect_wifi_ble(const ap_score_t *scores, uint16_t n,
     }
 }
 
+static size_t arm_of_pair(const ble_device_t *d, char *side)
+{
+    if (d->name_rule_class != EUI_CLASS_SMART_GLASSES) return 0;
+    for (size_t i = 1; d->name[i]; i++) {
+        char c = d->name[i], after = d->name[i + 1];
+        if (c != 'L' && c != 'R') continue;
+        if (d->name[i - 1] != '_' || (after != '_' && after != '\0')) continue;
+        *side = c;
+        return i;
+    }
+    return 0;
+}
+
+static bool arm_text_same(const char *a, const char *b, size_t n)
+{
+    for (size_t i = 0; i < n; i++) {
+        char x = a[i] == ' ' ? '_' : a[i], y = b[i] == ' ' ? '_' : b[i];
+        if (x != y) return false;
+    }
+    return true;
+}
+
+static void collect_ble_arms(const ble_results_t *ble)
+{
+    for (uint16_t i = 0; i < ble->count; i++) {
+        const ble_device_t *a = &ble->devices[i];
+        char sa = 0;
+        size_t la = arm_of_pair(a, &sa);
+        if (!la || sa != 'L') continue;
+
+        uint16_t left = 0, right = 0;
+        for (uint16_t j = 0; j < ble->count; j++) {
+            char s = 0;
+            if (arm_of_pair(&ble->devices[j], &s) != la ||
+                !arm_text_same(a->name, ble->devices[j].name, la)) continue;
+            if (s == 'L') left++; else right++;
+        }
+        for (uint16_t j = 0; j < ble->count; j++) {
+            char s = 0;
+            if (arm_of_pair(&ble->devices[j], &s) != la || s != 'R' ||
+                !arm_text_same(a->name, ble->devices[j].name, la)) continue;
+            bool only = left == 1 && right == 1;
+            add_edge(PDC_NODE_BLE, (uint8_t)i, PDC_NODE_BLE, (uint8_t)j,
+                     PDC_EV_BLE_LEFT_RIGHT, only ? 90 : 60, only);
+        }
+    }
+}
+
 static void collect_ble_ble(const ble_results_t *ble)
 {
     for (uint16_t i = 0; i < ble->count; i++) {
@@ -657,6 +705,7 @@ void pdc_build(const ap_score_t *scores, uint16_t ap_count,
     if (ble) {
         if (scores) collect_wifi_ble(scores, s_ap_count, ble);
         collect_ble_ble(ble);
+        collect_ble_arms(ble);
 
         collect_ecosystem(ble);
     }
@@ -837,6 +886,7 @@ const char *pdc_evidence_label(uint8_t ev)
     case PDC_EV_BLE_RID_ID:           return "remote_id_serial";
     case PDC_EV_VEHICLE_NAME:         return "vehicle_make";
     case PDC_EV_ECOSYSTEM_COPRESENCE: return "ecosystem_copresence";
+    case PDC_EV_BLE_LEFT_RIGHT:       return "left_right_pair";
     default:                          return "unknown";
     }
 }
@@ -855,6 +905,7 @@ const char *pdc_evidence_short(uint8_t ev)
     case PDC_EV_BLE_RID_ID:           return "rid id";
     case PDC_EV_VEHICLE_NAME:         return "vehicle";
     case PDC_EV_ECOSYSTEM_COPRESENCE: return "eco co";
+    case PDC_EV_BLE_LEFT_RIGHT:       return "L+R pair";
     default:                          return "?";
     }
 }
@@ -865,6 +916,7 @@ pdc_evidence_class_t pdc_evidence_class(uint8_t ev)
     case PDC_EV_L2L3_ID:              return PDC_CLASS_PHYSICAL_STRONG;
     case PDC_EV_BLE_RID_ID:           return PDC_CLASS_PHYSICAL_STRONG;
     case PDC_EV_SAME_PHYSICAL_ROUTER: return PDC_CLASS_PHYSICAL_CANDIDATE;
+    case PDC_EV_BLE_LEFT_RIGHT:       return PDC_CLASS_PHYSICAL_CANDIDATE;
     case PDC_EV_MAC_ADJACENT:         return PDC_CLASS_RELATIONSHIP;
     case PDC_EV_NAME_MATCH:           return PDC_CLASS_RELATIONSHIP;
     case PDC_EV_BLE_LOCAL_NAME:       return PDC_CLASS_RELATIONSHIP;

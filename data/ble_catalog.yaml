@@ -258,6 +258,14 @@ rules:
     name: "Adafruit"
     source: "Adafruit BT SIG registration"
 
+  - id: even_realities_g2
+    company_id: 0x5245
+    mfg_prefix_hex: ""
+    device_class: smart_glasses
+    device_subtype: smart_glasses
+    name: "Even Realities glasses"
+    source: "Observed on both arms of an Even G2. Not a registered company ID (Even's is 0x10F9)"
+
   - id: garmin_wearable
     company_id: 0x0087
     mfg_prefix_hex: ""

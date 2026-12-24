@@ -58,7 +58,7 @@ static size_t cw_ring_write(char *line, size_t len)
 static const char *TAG = "sc_capwrt";
 
 #ifndef SNIFFCHECK_FW_VERSION
-#define SNIFFCHECK_FW_VERSION  "2.1.39"
+#define SNIFFCHECK_FW_VERSION  "2.1.40"
 #endif
 #ifndef SNIFFCHECK_FW_COMMIT
 #define SNIFFCHECK_FW_COMMIT   "dev"
@@ -305,7 +305,7 @@ void capture_emit_codebook(void)
 
     if (!line_add(line, &n, "\"device_class\":{"))
         { line_unlock(); return; }
-    for (uint8_t c = 0; c <= EUI_CLASS_SURVEILLANCE_OUI; c++) {
+    for (uint8_t c = 0; c <= EUI_CLASS_SMART_GLASSES; c++) {
         const char *lbl = eui_class_label(c);
         if (!lbl[0]) lbl = "unknown";
         if (!line_add(line, &n, "%s\"%u\":\"%s\"",

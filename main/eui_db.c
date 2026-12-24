@@ -623,6 +623,7 @@ const char *eui_class_label(uint8_t class_id)
     case EUI_CLASS_DRONE:            return "DRONE";
     case EUI_CLASS_SURVEILLANCE_OUI: return "CAM-OUI?";
     case EUI_CLASS_ROGUE_HW_OUI:     return "ROGUE-HW?";
+    case EUI_CLASS_SMART_GLASSES:    return "GLASSES";
     default:                         return "";
     }
 }

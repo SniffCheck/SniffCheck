@@ -11,6 +11,7 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_vendor.h"
 #include "font5x7.h"
+#include "sc_plat.h"
 #include "plat_board.h"
 #if !SC_PLAT_CYD
 #include "sc_board.h"
@@ -41,8 +42,18 @@ static bool on_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t 
     return woke == pdTRUE;
 }
 
+#if SC_PLAT_CYD
+#define HOLD_BL PLAT_PIN_LCD_BL
+#else
+#define HOLD_BL (-1)
+#endif
+
+void lcd_keep(const void *dog) { sc_plat_screen_keep(dog, HOLD_BL, PLAT_PIN_LCD_CS); }
+
 esp_err_t lcd_init(void)
 {
+
+    const bool kept = sc_plat_screen_kept(NULL);
 
     gpio_set_direction(PLAT_PIN_SD_CS, GPIO_MODE_OUTPUT);
     gpio_set_level(PLAT_PIN_SD_CS, 1);
@@ -59,10 +70,11 @@ esp_err_t lcd_init(void)
     gpio_set_direction(PLAT_PIN_TOUCH_CS, GPIO_MODE_OUTPUT);
     gpio_set_level(PLAT_PIN_TOUCH_CS, 1);
     gpio_set_direction(PLAT_PIN_LCD_BL, GPIO_MODE_OUTPUT);
-    gpio_set_level(PLAT_PIN_LCD_BL, 0);
+    gpio_set_level(PLAT_PIN_LCD_BL, kept);
+    sc_plat_screen_release(PLAT_PIN_LCD_BL);
 #else
 
-    ESP_RETURN_ON_ERROR(sc_board_panel_reset(), TAG, "panel reset via CH32V003");
+    ESP_RETURN_ON_ERROR(kept ? sc_board_backlight_init() : sc_board_panel_reset(), TAG, "panel reset via CH32V003");
 #endif
 
     esp_lcd_panel_io_handle_t io;
@@ -75,13 +87,14 @@ esp_err_t lcd_init(void)
     s_done = xSemaphoreCreateBinary();
     if (!s_done) return ESP_ERR_NO_MEM;
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)LCD_HOST, &io_cfg, &io), TAG, "io");
+    sc_plat_screen_release(PLAT_PIN_LCD_CS);
     esp_lcd_panel_dev_config_t pc = {
         .reset_gpio_num = -1, .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB, .bits_per_pixel = 16,
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_st7789(io, &pc, &s_panel), TAG, "st7789");
 #if SC_PLAT_CYD
 
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(s_panel), TAG, "reset");
+    if (!kept) ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(s_panel), TAG, "reset");
 #endif
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(s_panel), TAG, "init");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_invert_color(s_panel, PLAT_LCD_INVERT), TAG, "invert");
@@ -91,7 +104,7 @@ esp_err_t lcd_init(void)
 
     s_buf = heap_caps_malloc(BUF_PX * sizeof(uint16_t), MALLOC_CAP_DMA);
     if (!s_buf) return ESP_ERR_NO_MEM;
-    lcd_fill(0, 0, LCD_W, LCD_H, 0);
+    if (!kept) lcd_fill(0, 0, LCD_W, LCD_H, 0);
     ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(s_panel, true), TAG, "on");
 #if SC_PLAT_CYD
     gpio_set_level(PLAT_PIN_LCD_BL, 1);

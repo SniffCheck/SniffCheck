@@ -25,6 +25,8 @@ typedef enum {
     PDC_EV_VEHICLE_NAME,
 
     PDC_EV_ECOSYSTEM_COPRESENCE,
+
+    PDC_EV_BLE_LEFT_RIGHT,
     PDC_EV_COUNT
 
 } pdc_evidence_type_t;

@@ -46,6 +46,10 @@
 #include "esp_lcd_panel_vendor.h"
 #include "esp_lcd_panel_ops.h"
 #include "driver/ledc.h"
+#include "sc_profile.h"
+#if SC_ON_PLATFORM
+#include "sc_plat.h"
+#endif
 #include "esp_heap_caps.h"
 #include "esp_timer.h"
 #include "esp_log.h"
@@ -83,6 +87,11 @@ static void flow_reset(void);
 #define BL_ACTIVE_LOW SC_LCD_BL_ACTIVE_LOW
 
 static const char *TAG = "sc_display";
+
+static int16_t s_dog_x;
+static uint8_t s_dog_lane, s_dog_frame;
+static bool    s_dog_left;
+static int64_t s_dog_us;
 
 static bool   s_redact;
 static size_t (*s_redact_fn)(const char *p);
@@ -165,6 +174,31 @@ void display_set_brightness_percent(uint8_t percent)
     backlight_set_percent(percent);
 }
 
+#if SC_ON_PLATFORM
+#if SC_PANEL_BL_VIA_BOARD
+#define HOLD_BL (-1)
+#else
+#define HOLD_BL PIN_BL
+#endif
+
+void display_keep_for_hop(void)
+{
+    sc_dog_t d = { .x = s_dog_x, .dir = s_dog_left ? -1 : 1, .frame = s_dog_frame, .lane = s_dog_lane, .lane_n = s_dog_lane };
+    display_bus_lock();
+#if !SC_PANEL_BL_VIA_BOARD
+    ledc_stop(PWM_MODE, PWM_CH, BL_ACTIVE_LOW ? 0 : 1);
+#endif
+    sc_plat_screen_keep(&d, HOLD_BL, PIN_CS);
+    display_bus_unlock();
+}
+
+void display_keep_undo(void)
+{
+    sc_plat_screen_release(HOLD_BL);
+    sc_plat_screen_release(PIN_CS);
+}
+#endif
+
 static void backlight_init(void)
 {
 #if SC_PANEL_BL_VIA_BOARD
@@ -192,6 +226,9 @@ static void backlight_init(void)
 #endif
 
     backlight_set_percent(100);
+#if SC_ON_PLATFORM
+    sc_plat_screen_release(HOLD_BL);
+#endif
 }
 
 #if SC_USE_FRAMEBUFFER
@@ -222,6 +259,13 @@ esp_err_t display_init(spi_host_device_t host)
         esp_lcd_new_panel_io_spi((esp_lcd_spi_bus_handle_t)host, &io_cfg, &io),
         TAG, "panel io init failed"
     );
+#if SC_ON_PLATFORM
+
+    const bool kept = sc_plat_screen_kept(NULL);
+    sc_plat_screen_release(PIN_CS);
+#else
+    const bool kept = false;
+#endif
 
     esp_lcd_panel_dev_config_t panel_cfg = {
         .reset_gpio_num = PIN_RST,
@@ -248,9 +292,9 @@ esp_err_t display_init(spi_host_device_t host)
 
 #if SC_PANEL_RESET_VIA_BOARD
 
-    ESP_RETURN_ON_ERROR(sc_board_panel_reset(), TAG, "panel reset failed");
+    if (!kept) ESP_RETURN_ON_ERROR(sc_board_panel_reset(), TAG, "panel reset failed");
 #else
-    ESP_ERROR_CHECK(esp_lcd_panel_reset(s_panel));
+    if (!kept) ESP_ERROR_CHECK(esp_lcd_panel_reset(s_panel));
 #endif
     ESP_ERROR_CHECK(esp_lcd_panel_init(s_panel));
 
@@ -263,7 +307,7 @@ esp_err_t display_init(spi_host_device_t host)
 
 #if SC_USE_FRAMEBUFFER
 
-    fb_clear_glass();
+    if (!kept) fb_clear_glass();
     fb_start();
 #endif
 
@@ -1930,8 +1974,8 @@ void display_advisor_scanning_ble(void)
 #define SCAN_WALK_Y (ANIM_Y0 + 2)
 #if SC_PANEL_PORTRAIT
 
-#define SCAN_WALK_X_MIN (-25)
-#define SCAN_WALK_X_MAX (DISPLAY_W - 75)
+#define SCAN_WALK_X_MIN (-75)
+#define SCAN_WALK_X_MAX (DISPLAY_W - 25)
 #else
 #define SCAN_WALK_X_MIN 0
 #define SCAN_WALK_X_MAX (DISPLAY_W - SNIFFCHECK_SNIFF_R1_W)
@@ -1964,6 +2008,9 @@ void display_scan_stage_static(const char *subject)
 {
     const uint16_t wait_color = rgb565be(160, 160, 160);
     display_clear(LILY_BOOT_BG);
+
+    if (s_dog_us && esp_timer_get_time() - s_dog_us < 1000000)
+        display_sniff_frame(s_dog_lane, s_dog_x, s_dog_left, s_dog_frame);
     anim_line    (0, DISPLAY_W, SNIFF_T1, "SNIFFING",      SCAN_FG,        LILY_BOOT_BG);
     anim_line    (0, DISPLAY_W, SNIFF_T2, subject,         LILY_BOOT_TEXT, LILY_BOOT_BG);
     draw_centered(0, DISPLAY_W, SNIFF_T3, "please wait...", wait_color,    LILY_BOOT_BG);
@@ -2027,6 +2074,8 @@ void display_sniff_frame(int lane, int x, bool facing_left, int frame)
     int i = frame & 1;
     if (lane < 0 || lane >= SNIFF_LANES) lane = 0;
     const int y = k_sniff_lane_y[lane];
+    s_dog_lane = (uint8_t)lane; s_dog_x = (int16_t)x; s_dog_left = facing_left; s_dog_frame = (uint8_t)i;
+    s_dog_us = esp_timer_get_time();
     display_fill_rect(0, y, DISPLAY_W, SCAN_WALK_H, LILY_BOOT_BG);
     if (facing_left) {
         const uint16_t *px = i ? sniffcheck_sniff_l2 : sniffcheck_sniff_l1;
@@ -2507,6 +2556,7 @@ static uint16_t class_color(uint8_t cls)
     case EUI_CLASS_LAPTOP:
     case EUI_CLASS_AUDIO:
     case EUI_CLASS_WEARABLE:
+    case EUI_CLASS_SMART_GLASSES:
     case EUI_CLASS_IOT_HUB:
     case EUI_CLASS_IOT_LEAF:
     case EUI_CLASS_BEACON:            return rgb565be(0x40, 0xC4, 0xF6);
@@ -3392,6 +3442,7 @@ static const char *lite_ble_lead(uint8_t cls)
     case EUI_CLASS_LAPTOP:
     case EUI_CLASS_AUDIO:
     case EUI_CLASS_WEARABLE:
+    case EUI_CLASS_SMART_GLASSES:
     case EUI_CLASS_IOT_HUB:
     case EUI_CLASS_IOT_LEAF:
     case EUI_CLASS_BEACON:

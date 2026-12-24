@@ -434,7 +434,7 @@ static void draw_mix(const sc_view_data_t *d, const sum_tally_t *t)
             switch (ble_effective_class_certain(&d->ble->devices[i])) {
             case EUI_CLASS_PHONE: case EUI_CLASS_MOBILE:        n[B_PHONE]++;    break;
             case EUI_CLASS_LAPTOP: case EUI_CLASS_TABLET:       n[B_COMPUTER]++; break;
-            case EUI_CLASS_WEARABLE: case EUI_CLASS_AUDIO:      n[B_WEAR]++;     break;
+            case EUI_CLASS_WEARABLE: case EUI_CLASS_SMART_GLASSES: case EUI_CLASS_AUDIO:      n[B_WEAR]++;     break;
             case EUI_CLASS_IOT_HUB: case EUI_CLASS_IOT_LEAF:
             case EUI_CLASS_BEACON:                              n[B_IOT]++;      break;
             case EUI_CLASS_VEHICLE: case EUI_CLASS_AUTOMOTIVE:  n[B_VEHICLE]++;  break;

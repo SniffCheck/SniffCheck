@@ -26,6 +26,9 @@ subtypes:
     - samsung_watch
     - generic_band
 
+  smart_glasses:
+    - smart_glasses
+
   phone:
     - iphone
     - android

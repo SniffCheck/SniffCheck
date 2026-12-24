@@ -13,6 +13,7 @@ static inline uint16_t lcd_rgb(uint8_t r, uint8_t g, uint8_t b)
     return (uint16_t)((c >> 8) | (c << 8));
 }
 
+void lcd_keep(const void *dog);
 esp_err_t lcd_init(void);
 void lcd_fill(int x, int y, int w, int h, uint16_t colour);
 

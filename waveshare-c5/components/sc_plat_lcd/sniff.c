@@ -5,6 +5,7 @@
 #include "esp_random.h"
 #include "esp_timer.h"
 #include "lcd.h"
+#include "sc_plat.h"
 #include "font5x7.h"
 #include "sniffcheck_sniff_l1.h"
 #include "sniffcheck_sniff_l2.h"
@@ -23,8 +24,8 @@ static const int16_t k_lane_y[] = { 0, 38, 138, 176 };
 #define T2       96
 #define T3       116
 #define T4       126
-#define WALK_XMIN (-25)
-#define WALK_XMAX (L_W - 75)
+#define WALK_XMIN (-75)
+#define WALK_XMAX (L_W - 25)
 #define STEP     6
 #define FRAME_US 160000
 
@@ -153,11 +154,26 @@ void sniff_note(const char *note)
     draw_line(T4, s_note, 1, C_NOTE);
 }
 
+void sniff_keep(void)
+{
+    sc_dog_t d = { .x = (int16_t)s_x, .dir = (int8_t)s_dir, .frame = (uint8_t)s_frame,
+                   .lane = (uint8_t)s_lane, .lane_n = (uint8_t)(s_lane_n > 7 ? 7 : s_lane_n) };
+    lcd_keep(&d);
+}
+
 void sniff_begin(const char *subject, const char *note)
 {
-    lcd_fill(0, 0, LCD_W, LCD_H, C_BG);
-    s_subj[0] = s_note[0] = 0;
-    s_x = WALK_XMIN; s_dir = 1; s_frame = 0; s_next = 0; s_lane = 0; s_lane_n = 0;
+    sc_dog_t d;
+    s_subj[0] = 0; s_next = 0;
+    if (sc_plat_screen_kept(&d) && d.lane < LANES) {
+
+        s_x = d.x; s_dir = d.dir; s_frame = d.frame; s_lane = d.lane; s_lane_n = d.lane_n;
+        s_note[0] = ' '; s_note[1] = 0;
+    } else {
+        lcd_fill(0, 0, LCD_W, LCD_H, C_BG);
+        s_note[0] = 0;
+        s_x = WALK_XMIN; s_dir = 1; s_frame = 0; s_lane = 0; s_lane_n = 0;
+    }
     draw_line(T1, "SNIFFING", 2, C_HEAD);
     sniff_subject(subject);
     draw_line(T3, "please wait...", 1, C_WAIT);

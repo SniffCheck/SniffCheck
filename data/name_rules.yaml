@@ -46,6 +46,89 @@ rules:
     flags: [INVESTIGATION]
     name: "Chameleon Ultra"
 
+  - token: "even g1"
+    class: smart_glasses
+    name: "Even Realities G1"
+  - token: "even_g1"
+    class: smart_glasses
+    name: "Even Realities G1"
+  - token: "even g2"
+    class: smart_glasses
+    name: "Even Realities G2"
+  - token: "even_g2"
+    class: smart_glasses
+    name: "Even Realities G2"
+  - token: "ray-ban"
+    class: smart_glasses
+    name: "Ray-Ban Meta"
+  - token: "rayban"
+    class: smart_glasses
+    name: "Ray-Ban Meta"
+  - token: "oakley meta"
+    class: smart_glasses
+    name: "Oakley Meta"
+  - token: "meta view"
+    class: smart_glasses
+    name: "Ray-Ban Meta"
+  - token: "spectacles"
+    class: smart_glasses
+    name: "Snap Spectacles"
+  - token: "google glass"
+    class: smart_glasses
+    name: "Google Glass"
+  - token: "vuzix"
+    class: smart_glasses
+    name: "Vuzix"
+  - token: "xreal"
+    class: smart_glasses
+    name: "XREAL"
+  - token: "nreal air"
+    class: smart_glasses
+    name: "XREAL (Nreal)"
+  - token: "rokid"
+    class: smart_glasses
+    name: "Rokid"
+  - token: "rayneo"
+    class: smart_glasses
+    name: "RayNeo"
+  - token: "inmo air"
+    class: smart_glasses
+    name: "INMO Air"
+  - token: "mentra live"
+    class: smart_glasses
+    name: "Mentra"
+  - token: "solos airgo"
+    class: smart_glasses
+    name: "Solos AirGo"
+  - token: "echo frames"
+    class: smart_glasses
+    name: "Amazon Echo Frames"
+  - token: "bose frames"
+    class: smart_glasses
+    name: "Bose Frames"
+  - token: "smart glass"
+    class: smart_glasses
+    name: "Smart glasses"
+  - token: "glasses"
+    class: smart_glasses
+    name: "Smart glasses"
+  - token: "eyewear"
+    class: smart_glasses
+    name: "Smart glasses"
+
+  - token: "oculus"
+    class: wearable
+    name: "Meta Quest (VR headset)"
+  - token: "meta quest"
+    class: wearable
+    name: "Meta Quest (VR headset)"
+  - token: "quest 2"
+    class: wearable
+    name: "Meta Quest (VR headset)"
+  - token: "quest 3"
+    class: wearable
+    name: "Meta Quest (VR headset)"
+
   - token: "hikvision"
     class: surveillance_cam
     flags: [SURVEILLANCE, FCC_COVERED]
@@ -156,13 +239,6 @@ rules:
   - token: "meshcore"
     class: iot_leaf
     name: "MeshCore node"
-
-  - token: "ray-ban"
-    class: wearable
-    name: "Ray-Ban Meta"
-  - token: "meta view"
-    class: wearable
-    name: "Ray-Ban Meta"
 
   - token: "nest"
     class: iot_hub

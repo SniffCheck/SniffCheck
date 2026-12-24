@@ -14,6 +14,11 @@ esp_err_t sc_plat_switch_to(const char *label);
 
 void      sc_plat_to_launcher(void);
 
+typedef struct { int16_t x; int8_t dir; uint8_t frame, lane, lane_n; } sc_dog_t;
+void      sc_plat_screen_keep(const sc_dog_t *dog, int pin_bl, int pin_cs);
+bool      sc_plat_screen_kept(sc_dog_t *dog);
+void      sc_plat_screen_release(int pin);
+
 #define SC_SURVEY_MAX      6
 #define SC_SURVEY_TRIES    2
 #define SC_SURVEY_RES_MAX  3072

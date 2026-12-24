@@ -1468,6 +1468,7 @@ addEventListener("storage",e=>{if(e&&/^sc-(theme|custom|font)$/.test(e.key||""))
   <symbol id="ic-router-ent" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><path d="M9.4 10.7a3.7 3.7 0 0 0 5.2 0"/><path d="M7.4 8.6a6.6 6.6 0 0 0 9.2 0"/><path d="M5.4 6.5a9.5 9.5 0 0 0 13.2 0"/></g><circle cx="12" cy="12.4" r="1.2" fill="currentColor"/><g fill="currentColor"><rect x="3" y="15" width="18" height="6" rx="2.4"/></g><g fill="var(--panel)"><circle cx="6.4" cy="18" r="0.95"/><circle cx="9" cy="18" r="0.95"/></g></symbol>
   <symbol id="ic-reader" viewBox="0 0 24 24"><rect x="2.5" y="5.5" width="19" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.6"/><rect x="5" y="10.4" width="2.6" height="3.2" rx="0.6" fill="currentColor"/><circle cx="12.3" cy="12" r="1.3" fill="currentColor"/><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M14.8 9.6a3.2 3.2 0 0 1 0 4.8"/><path d="M16.6 8.4a5.4 5.4 0 0 1 0 7.2"/></g></symbol>
   <symbol id="ic-laptop" viewBox="0 0 24 24"><path fill="currentColor" fill-rule="evenodd" d="M4.5 5H19.5A1 1 0 0 1 20.5 6V15H3.5V6A1 1 0 0 1 4.5 5ZM5.5 6.5H18.5V13.5H5.5Z"/><path fill="currentColor" d="M2 15.5H22L21 18.6A1 1 0 0 1 20 19.2H4A1 1 0 0 1 3 18.6Z"/></symbol>
+  <symbol id="ic-glasses" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="10" width="8" height="7" rx="3"/><rect x="14" y="10" width="8" height="7" rx="3"/><path d="M10 12.5q2-1.5 4 0M2.5 11 4.5 6M21.5 11 19.5 6"/></g></symbol>
   <symbol id="ic-watch" viewBox="0 0 24 24"><g fill="currentColor"><rect x="8.5" y="2" width="7" height="4" rx="1"/><rect x="8.5" y="18" width="7" height="4" rx="1"/></g><rect x="6" y="6" width="12" height="12" rx="3" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/></symbol>
   <symbol id="ic-home" viewBox="0 0 24 24"><path fill="currentColor" d="M12 3 3 11h2v9h5v-6h4v6h5v-9h2Z"/></symbol>
   <symbol id="ic-privacy" viewBox="0 0 24 24"><g fill="none" stroke="currentColor" stroke-width="1.9" stroke-linejoin="round"><path d="M2 12C5.5 6.9 8.8 4.9 12 4.9S18.5 6.9 22 12C18.5 17.1 15.2 19.1 12 19.1S5.5 17.1 2 12Z"/><circle cx="12" cy="12" r="4.7"/></g><circle cx="12" cy="12" r="2" fill="currentColor"/></symbol>
@@ -1724,6 +1725,7 @@ function fThreat(r){return r.threat_level!=null?cb("threat_level",r.threat_level
 const CAT_BUCKETS=[
   ["Phones & mobile",      ["PHONE","MOBILE","TABLET"]],
   ["Computers",            ["LAPTOP"]],
+  ["Smart glasses",        ["GLASSES"]],
   ["Wearables",            ["WEAR"]],
   ["Cameras & surveillance",["CAMERA"]],
   ["Surveillance OUI (hint)",["CAM-OUI?"]],
@@ -1745,6 +1747,7 @@ function fCat(r){return CLASS_TO_CAT[fClass(r)]||"";}
 const ICON_BY_CAT={
   "Phones & mobile":      ["ic-phone","phone / mobile"],
   "Computers":            ["ic-laptop","computer"],
+  "Smart glasses":        ["ic-glasses","smart glasses"],
   "Wearables":            ["ic-watch","wearable"],
   "Cameras & surveillance":["ic-camera","camera / surveillance"],
   "Surveillance OUI (hint)":["ic-camera","possible surveillance OUI"],
@@ -3013,7 +3016,7 @@ function blkCrowd(){
   for(const r of FB){const c=fCat(r);if(c)catCount[c]=(catCount[c]||0)+1;}
   const deviceDensity=FW.length+FB.length;
   if(deviceDensity<=0)return "";
-  const persons=["Phones & mobile","Wearables","Computers"];
+  const persons=["Phones & mobile","Smart glasses","Wearables","Computers"];
   const mobilePressure=persons.reduce((s,c)=>s+(catCount[c]||0),0);
   
   
@@ -3219,7 +3222,7 @@ const MIX_BUCKETS=[
   ["conap", "Consumer AP",         ["CONSUMER"]],
   ["infra", "Network infrastructure",["INFRA","STDS"]],
   ["mobile","Mobile & computers",  ["PHONE","MOBILE","TABLET","LAPTOP"]],
-  ["wear",  "Wearables & audio",   ["WEAR","AUDIO"]],
+  ["wear",  "Wearables & audio",   ["WEAR","GLASSES","AUDIO"]],
   ["iot",   "IoT & smart home",    ["IOT","IOT-HUB","LOCK","POS","MAKER","DEV-MOD"]],
   ["track", "Trackers & beacons",  ["TRACKER","BEACON"]],
   ["surv",  "Surveillance",        ["CAMERA"]],
@@ -4888,6 +4891,7 @@ const EV_LABEL={
   shared_service_uuid:"shared service UUID (same product family)",
   ble_local_name:"same BLE local name (related, not same device)",
   remote_id_serial:"same Remote ID serial (same aircraft)",
+  left_right_pair:"left and right arm of one pair of glasses",
   vehicle_make:"same vehicle make by name (Wi-Fi + BLE; not necessarily one car)",
 
   mac_adjacent:"nearby hardware address (same maker block)",
@@ -6336,6 +6340,7 @@ function renderCatChips(){
 const QUICK=[
   ["Phones",        {cat:["Phones & mobile"]}],
   ["Cameras",       {cat:["Cameras & surveillance","Surveillance OUI (hint)"]}],
+  ["Smart glasses", {cat:["Smart glasses"]}],
   ["Wearables",     {cat:["Wearables"]}],
   ["Drones",        {cat:["Drones"]}],
   ["Trackers",      {cat:["Trackers & beacons"]}],

@@ -291,6 +291,20 @@ static void score_ble_device(ble_device_t *d)
         csrc = BLE_CLASS_SRC_NAME_RULE;
     }
 
+    if (d->name_rule_class == EUI_CLASS_SMART_GLASSES) {
+        cc = 85;
+        csrc = BLE_CLASS_SRC_NAME_RULE;
+    } else if (d->name_rule_class && csrc == BLE_CLASS_SRC_UUID16 &&
+               d->uuid16_class == EUI_CLASS_SMART_GLASSES) {
+        cc = 70;
+        csrc = BLE_CLASS_SRC_NAME_RULE;
+    } else if ((csrc == BLE_CLASS_SRC_BT_COMPANY && d->bt_company_class == EUI_CLASS_SMART_GLASSES &&
+                (d->mfg_company_id == 0x01AB || d->mfg_company_id == 0x058E)) ||
+               (csrc == BLE_CLASS_SRC_UUID16 && d->uuid16_class == EUI_CLASS_SMART_GLASSES)) {
+
+        cc = 40;
+    }
+
     d->class_conf = cc;
     d->class_source = csrc;
 

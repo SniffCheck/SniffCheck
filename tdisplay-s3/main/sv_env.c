@@ -187,6 +187,7 @@ static bool eligible(const uint8_t b[6], const char *ssid)
         case EUI_CLASS_LAPTOP:  case EUI_CLASS_WEARABLE: case EUI_CLASS_AUDIO:
         case EUI_CLASS_VEHICLE: case EUI_CLASS_AUTOMOTIVE:
         case EUI_CLASS_TRACKER: case EUI_CLASS_DRONE:
+        case EUI_CLASS_SMART_GLASSES:
             return false;
         default:
             break;

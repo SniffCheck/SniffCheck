@@ -95,6 +95,13 @@ uint8_t ble_lite_reasons(const ble_device_t *d, char lines[2][64])
     case EUI_CLASS_WEARABLE:
         WRITE("Looks like a smartwatch or fitness band.");
         break;
+    case EUI_CLASS_SMART_GLASSES:
+        if (d->name_rule_class == EUI_CLASS_SMART_GLASSES || d->class_conf >= BLE_CLASS_CONF_OK)
+            WRITE("Smart glasses nearby.");
+        else
+            WRITE("Maybe smart glasses, or a VR headset.");
+        WRITE("Some models have a camera and a mic.");
+        break;
     case EUI_CLASS_IOT_HUB:
         WRITE("Smart home hub nearby (Alexa, Nest, etc).");
         break;

@@ -295,6 +295,8 @@ void display_scan_walk_frame(int x, bool facing_left, int frame);
 int  display_sniff_lanes(void);
 void display_sniff_frame(int lane, int x, bool facing_left, int frame);
 void display_sniff_clear_lane(int lane);
+void display_keep_for_hop(void);
+void display_keep_undo(void);
 int  display_scan_walk_x_min(void);
 int  display_scan_walk_x_max(void);
 

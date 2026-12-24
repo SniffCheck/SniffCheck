@@ -321,6 +321,7 @@ void app_main(void)
             print_bands();
             printf("SURVEY done passes=%u\n", r.passes);
             fflush(stdout);
+            if (screen) sniff_keep();
             sc_plat_survey_finish(stage, &r, sizeof(r));
             stage = -1;
         }

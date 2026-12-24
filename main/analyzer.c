@@ -1261,7 +1261,8 @@ static bool crowd_dev_is_person(const ble_device_t *d)
 {
     uint8_t cls = d->device_class;
     if (cls == EUI_CLASS_PHONE  || cls == EUI_CLASS_MOBILE ||
-        cls == EUI_CLASS_TABLET || cls == EUI_CLASS_WEARABLE)
+        cls == EUI_CLASS_TABLET || cls == EUI_CLASS_WEARABLE ||
+        cls == EUI_CLASS_SMART_GLASSES)
         return true;
     if (d->apple_devcat == APPLE_DEVCAT_IPHONE ||
         d->apple_devcat == APPLE_DEVCAT_IPAD   ||
