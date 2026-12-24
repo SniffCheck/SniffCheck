@@ -18,7 +18,7 @@
 #include "sc_plat_results.h"
 #include "sc_plat_sniff.h"
 #include "spec.h"
-#include "wsc5_pins.h"
+#include "plat_board.h"
 
 static const char *TAG = "sdr";
 
@@ -268,7 +268,7 @@ void app_main(void)
     usb_serial_jtag_driver_config_t usb = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
     usb_serial_jtag_vfs_use_driver();
-    gpio_config_t btn = { .pin_bit_mask = 1ULL << WSC5_PIN_BOOT_BTN, .mode = GPIO_MODE_INPUT, .pull_up_en = 1 };
+    gpio_config_t btn = { .pin_bit_mask = 1ULL << PLAT_PIN_BOOT_BTN, .mode = GPIO_MODE_INPUT, .pull_up_en = 1 };
     gpio_config(&btn);
 
     printf("SDR boot: start\n");
@@ -325,7 +325,7 @@ void app_main(void)
             stage = -1;
         }
 
-        bool low = gpio_get_level(WSC5_PIN_BOOT_BTN) == 0;
+        bool low = gpio_get_level(PLAT_PIN_BOOT_BTN) == 0;
         low_ms = low ? low_ms + (s_live && !s_paused ? 15 : 10) : 0;
         if (low_ms >= 30 && !down_at) { down_at = now; fired = false; }
         if (down_at && !fired && now - down_at >= HOLD_MS * 1000LL) { fired = true; s_paused = !s_paused; }

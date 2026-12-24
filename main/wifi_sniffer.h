@@ -103,6 +103,7 @@ typedef struct {
     uint32_t total;
 } sniffer_ctrl_stats_t;
 
+void wifi_sniffer_forget(void);
 esp_err_t wifi_sniffer_run(const scan_results_t *results, uint32_t dwell_ms, bool capture_ctrl);
 
 const sniffer_ctrl_stats_t *wifi_sniffer_ctrl_stats(void);

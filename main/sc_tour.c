@@ -1,9 +1,13 @@
 #include "sc_tour.h"
 #include "sc_nvs.h"
 
+#include "canary_keypad.h"
 #include "display.h"
 #include "nvs.h"
 #include "esp_log.h"
+#include "sc_views.h"
+#include "sniffcheck_safe_lg.h"
+#include "virtual_pup.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -14,281 +18,179 @@ static const char *TAG = "sc_tour";
 #define TOUR_KEY  "done"
 
 const sc_page_t *sc_adv_tour_open(uint8_t what);
-
 enum {
-    TOUR_OPEN_SECTIONS = 0, TOUR_OPEN_SUMMARY, TOUR_OPEN_SUMCFG,
-    TOUR_OPEN_WIFI, TOUR_OPEN_BLE, TOUR_OPEN_PRIVACY, TOUR_OPEN_CLUSTERS,
-    TOUR_OPEN_ENVIRONMENTS, TOUR_OPEN_WALKS, TOUR_OPEN_SD, TOUR_OPEN_TOOLS,
-    TOUR_OPEN_SETTINGS, TOUR_OPEN_MOTION, TOUR_OPEN_THEME,
-    TOUR_DO_SCAN, TOUR_DO_BASIC,
-    TOUR_OPEN_ONE_WIFI, TOUR_OPEN_ONE_BLE, TOUR_OPEN_CANARY,
+    OPEN_WIFI = 3, OPEN_BLE = 4, OPEN_PRIVACY = 5, OPEN_CLUSTERS = 6,
+    OPEN_PLACES = 7, OPEN_LIGHTS = 13, DO_SCAN = 14, OPEN_CANARY = 18,
+    OPEN_THEME = 19,
 };
 
-static const sc_page_t *open_summary(void)      { return sc_adv_tour_open(TOUR_OPEN_SUMMARY); }
-static const sc_page_t *open_sumcfg(void)       { return sc_adv_tour_open(TOUR_OPEN_SUMCFG); }
-static const sc_page_t *open_privacy(void)      { return sc_adv_tour_open(TOUR_OPEN_PRIVACY); }
-static const sc_page_t *open_environments(void) { return sc_adv_tour_open(TOUR_OPEN_ENVIRONMENTS); }
-static const sc_page_t *open_sd(void)           { return sc_adv_tour_open(TOUR_OPEN_SD); }
-static const sc_page_t *open_tools(void)        { return sc_adv_tour_open(TOUR_OPEN_TOOLS); }
-static const sc_page_t *open_settings(void)     { return sc_adv_tour_open(TOUR_OPEN_SETTINGS); }
-static const sc_page_t *open_motion(void)       { return sc_adv_tour_open(TOUR_OPEN_MOTION); }
-static const sc_page_t *open_basic(void)        { return sc_adv_tour_open(TOUR_DO_BASIC); }
-static const sc_page_t *open_one_wifi(void)     { return sc_adv_tour_open(TOUR_OPEN_ONE_WIFI); }
-static const sc_page_t *open_one_ble(void)      { return sc_adv_tour_open(TOUR_OPEN_ONE_BLE); }
-static const sc_page_t *open_canary(void)      { return sc_adv_tour_open(TOUR_OPEN_CANARY); }
+extern const char *sc_adv_tz_label(void);
+extern void        sc_adv_cycle_tz(void);
+extern const char *sc_adv_boot_scan_label(void);
+extern void        sc_adv_toggle_boot_scan(void);
+extern const char *sc_adv_sleep_label(void);
+extern void        sc_adv_toggle_sleep(void);
+extern sc_view_data_t sc_adv_view_data(void);
+extern void        sc_adv_tour_finished(void);
 
-static bool s_scanned;
+static bool    s_on;
+static uint8_t s_step;
+static bool    s_did;
+static bool    s_done;
+static bool    s_scanned;
 
-static const sc_page_t *do_scan(void)
+static const sc_page_t page_tour;
+
+static uint8_t three_rows(void) { return 3; }
+
+static void buttons_text(uint8_t i, char *buf, uint8_t len, uint16_t *c)
 {
-    if (s_scanned) return NULL;
-    s_scanned = true;
-    return sc_adv_tour_open(TOUR_DO_SCAN);
+    static const char *const r[] = { "Sit", "Stay", "Good dog" };
+    (void)c;
+    snprintf(buf, len, "%s", r[i % 3]);
+}
+static const sc_page_t *buttons_tap(uint8_t i)
+{
+    if (i == 2) sc_tour_did_it();
+    return NULL;
+}
+static const sc_page_t page_buttons = {
+    .title = "THE BUTTONS", .row_count = three_rows,
+    .row_text = buttons_text, .on_row = buttons_tap,
+};
+
+static void setup_text(uint8_t i, char *buf, uint8_t len, uint16_t *c)
+{
+    (void)c;
+    if (i == 0)      snprintf(buf, len, "Time zone  %s", sc_adv_tz_label());
+    else if (i == 1) snprintf(buf, len, "Boot scan  %s", sc_adv_boot_scan_label());
+    else             snprintf(buf, len, "Sleep screen %s", sc_adv_sleep_label());
+}
+static const sc_page_t *setup_tap(uint8_t i)
+{
+    if (i == 0)      sc_adv_cycle_tz();
+    else if (i == 1) sc_adv_toggle_boot_scan();
+    else             sc_adv_toggle_sleep();
+    sc_tour_did_it();
+    return NULL;
+}
+static const sc_page_t page_setup = {
+    .title = "YOUR SETUP", .row_count = three_rows,
+    .row_text = setup_text, .on_row = setup_tap,
+};
+
+static uint8_t scan_rows(void) { return s_scanned ? 3 : 1; }
+static void scan_text(uint8_t i, char *buf, uint8_t len, uint16_t *c)
+{
+    sc_view_data_t d = sc_adv_view_data();
+    if (i == 0)      snprintf(buf, len, "%s", s_scanned ? "Scan again" : "Start a short scan");
+    else if (i == 1) snprintf(buf, len, "Networks   %u", (unsigned)d.score_count);
+    else             snprintf(buf, len, "Bluetooth  %u", d.ble ? (unsigned)d.ble->count : 0u);
+    if (i) *c = UI_THEME_NUM;
+}
+static const sc_page_t *scan_tap(uint8_t i)
+{
+    return i == 0 ? sc_adv_tour_open(DO_SCAN) : NULL;
+}
+static const sc_page_t page_scan = {
+    .title = "FIRST SNIFF", .row_count = scan_rows,
+    .row_text = scan_text, .on_row = scan_tap,
+};
+
+static void name_commit(const char *name)
+{
+    virtual_pup_set_name(name);
+    sc_tour_did_it();
 }
 
+static const sc_page_t *o_buttons(void)  { return &page_buttons; }
+static const sc_page_t *o_theme(void)    { return sc_adv_tour_open(OPEN_THEME); }
+static const sc_page_t *o_lights(void)   { return sc_adv_tour_open(OPEN_LIGHTS); }
+static const sc_page_t *o_setup(void)    { return &page_setup; }
+static const sc_page_t *o_name(void)     { return keypad_open_text("NAME YOUR PUP", 12, name_commit); }
+static const sc_page_t *o_scan(void)     { return &page_scan; }
+static const sc_page_t *o_wifi(void)     { return sc_adv_tour_open(OPEN_WIFI); }
+static const sc_page_t *o_ble(void)      { return sc_adv_tour_open(OPEN_BLE); }
+static const sc_page_t *o_clusters(void) { return sc_adv_tour_open(OPEN_CLUSTERS); }
+static const sc_page_t *o_privacy(void)  { return sc_adv_tour_open(OPEN_PRIVACY); }
+static const sc_page_t *o_places(void)   { return sc_adv_tour_open(OPEN_PLACES); }
+static const sc_page_t *o_canary(void)   { return sc_adv_tour_open(OPEN_CANARY); }
+
 typedef struct {
-    const char        *name;
-    const char *const *cards;
-    uint8_t            n;
-
     const sc_page_t *(*open)(void);
-    const char        *action;
-} tour_section_t;
+    bool        look;
+    const char *title;
+    const char *text;
+    const char *did;
+} step_t;
 
-static const char *const c_start[] = {
-  "A dog notices things you can't. It hears something down the street and "
-  "lets you know long before you have any idea it's there.\n"
-  "SniffCheck does that with radio. Every phone, laptop, tracker and router "
-  "around you is broadcasting all the time and none of it is visible. This "
-  "picks it up and shows you what it sniffed out.",
+static const step_t k_steps[] = {
+    { NULL, false, "WELCOME",
+      "This is SniffCheck. It listens to the radio around you and shows you "
+      "what it heard.\n"
+      "The goal is simple: learn a little and stay safe.\n"
+      "Let's set it up together. It takes about two minutes.", NULL },
 
-  "It only listens. It doesn't connect to anything and it doesn't transmit, "
-  "unless you turn on a feature that says it will.\n"
-  "Nothing has been scanned yet. It won't start on its own the first time. "
-  "That part is up to you.",
+    { o_buttons, false, NULL,
+      "Press Next to move down to Good dog, then Sel to pick it.",
+      "That's it. You can also just tap a row. Back goes back." },
 
-  "Three buttons on every screen.\n"
-  "[Next] moves through this walkthrough, and turns pages elsewhere.\n"
-  "[Sel] does the one thing a card asks for, when it asks.\n"
-  "[Back] goes up one level.\n"
-  "Most cards do nothing on [Sel]. The last card of each part tells you when "
-  "it does.",
+    { o_theme, false, NULL,
+      "Pick a theme. Tap one to try it on.",
+      "Try them all and keep the one you read best." },
+
+    { o_lights, false, NULL,
+      "Set the screen brightness and the status light.",
+      "Saved. This is under Settings, Lights." },
+
+    { o_setup, false, NULL,
+      "Tap a row to change it. Boot scan is what it does at power on.",
+      "Saved. It's all in Settings if you change your mind." },
+
+    { o_name, false, NULL,
+      "This is your pup's name. Type a new one and tap OK.", NULL },
+
+    { o_scan, false, NULL,
+      "Time to sniff. Start a short scan. It takes about ten seconds.",
+      "Good sniffing. Next, see what it found." },
+
+    { o_wifi, true, NULL,
+      "The networks near you. Tap one to open it.",
+      "Next turns its pages: who made it, how safe it is. Back comes out." },
+
+    { o_ble, true, NULL,
+      "Bluetooth devices near you. Tap one to see what it is.",
+      "Maker, type, and whether it can be followed around." },
+
+    { o_clusters, true, NULL,
+      "Radios that belong together are grouped. Open a group.",
+      "Every group says how sure it is." },
+
+    { o_privacy, true, NULL,
+      "What devices give away about their owners. Tap Probe names.",
+      "Every count opens the list behind it." },
+
+    { o_places, false, NULL,
+      "It can learn a place and know it again. Learn Env on the main menu "
+      "starts that.", NULL },
+
+    { o_canary, false, NULL,
+      "The Canary tests a network you pick. It is the one part that joins "
+      "one, and it's off until you arm it.", NULL },
+
+    { NULL, false, "ON YOUR PHONE",
+      "Everything here opens in a browser too.\n"
+      "Settings, Launch AP starts its own WiFi. Scan the code with your "
+      "phone, join, and open the page to search, export and see the charts.",
+      NULL },
+
+    { NULL, false, "GOOD DOG",
+      "That's everything.\n"
+      "What it hears stays on this device and its card. No account, no "
+      "cloud.\n"
+      "Run this again from Settings, Walkthrough.", NULL },
 };
-
-static const char *const c_scan[] = {
-  "A scan sweeps WiFi on 2.4 and 5 GHz then listens for Bluetooth.\n"
-  "It's receive only. Nothing gets sent and nothing gets joined. The device "
-  "is listening, the same way you would listen to a room.",
-
-  "This one is short so the rest of the walkthrough has something real to "
-  "point at. It hears less than a full scan does and that's the only "
-  "difference.\n"
-  "The screen shows the scan while it runs, then brings you back here and "
-  "moves on.",
-};
-
-static const char *const c_boot[] = {
-  "You can have it scan every time it powers on, or wait for you to ask.\n"
-  "On is convenient. Off means the radio does nothing at all until you say "
-  "so.",
-
-  "Settings opens on [Sel]. Boot scan is the second row, tap it to switch "
-  "it.\n"
-  "Press [Back] when you're done and the walkthrough carries on.",
-};
-
-static const char *const c_wifi[] = {
-  "Every network it heard, strongest first, coloured by how much attention "
-  "it's worth.\n"
-  "A colour is a judgement about evidence, not an accusation. The pages "
-  "behind it show you what that evidence was.",
-
-  "This opens the strongest network it found. You get its address, who made "
-  "it, how it's secured, what it supports, and anything odd about it.\n"
-  "[Next] turns those pages. [Back] comes out.",
-};
-
-static const char *const c_ble[] = {
-  "Every Bluetooth device it heard, what it is and who made it.\n"
-  "It reads the service data devices broadcast, so it picks out trackers "
-  "like Tile and Samsung's, and Google Fast Pair. A Fast Pair device "
-  "carrying an account key belongs to somebody, and that's what makes it "
-  "findable.",
-
-  "Private addresses are supposed to change every few minutes. If one hasn't "
-  "changed in a long time it says so.\n"
-  "This opens the closest device it found. [Back] comes out.",
-};
-
-static const char *const c_priv[] = {
-  "What the devices around you are giving away. The networks phones ask for "
-  "by name, the names devices call themselves, whether something can be "
-  "followed even though it randomises its address.",
-
-  "Every count on this screen opens the list behind it. There's no number "
-  "here you can't check.\n"
-  "[Back] comes out when you've had a look.",
-};
-
-static const char *const c_sum[] = {
-  "The summary is the whole scan in a handful of pages. A verdict, what's "
-  "around you, signal and channel use, how secure the networks are, and what "
-  "kind of devices are in range.\n"
-  "One block per page.",
-
-  "[Next] turns the blocks once you're in. [Back] comes out.",
-};
-
-static const char *const c_sumcfg[] = {
-  "You pick which blocks show up and what order they come in.\n"
-  "Turn one off and it stops taking a page. It isn't hidden though. "
-  "Everything you switched off is listed together at the end so you can "
-  "always see what you're not being shown.",
-
-  "Tap a block to switch it. Change the order moves a block up, so to move "
-  "one down you move the one below it up.\n"
-  "[Back] comes out.",
-};
-
-static const char *const c_env[] = {
-  "It can learn a room and recognise it next time, off the access points "
-  "that are always there.\n"
-  "It's switched off until you ask for it. It remembers places across "
-  "reboots so that's something to turn on deliberately.",
-
-  "A place is remembered by a few nearby access points, not everything in "
-  "earshot. A router three streets away is always there and tells you "
-  "nothing about which room you're in. One has to turn up on several scans "
-  "before it counts.",
-
-  "You can overrule all of that. Open an environment, then Add from this "
-  "scan, and pick whatever you want, including a faint one it would never "
-  "have chosen on its own. If you always sit outside the same cafe then its "
-  "WiFi is the best marker of that place and you're the only one who knows "
-  "it.",
-};
-
-static const char *const c_move[] = {
-  "It notices when your surroundings are changing fast, when almost nothing "
-  "it heard a minute ago is still there.\n"
-  "While that's true it won't learn places. A stretch of road isn't "
-  "somewhere worth remembering.",
-
-  "It can't tell a car from a train, so you can just tell it.\n"
-  "Pick one, or leave it to work it out. What you say wins, and it still "
-  "shows you what it measured.",
-};
-
-static const char *const c_store[] = {
-  "A walk keeps scanning while you move and records everything it runs into, "
-  "to the card if one is fitted. Counting never gets capped.\n"
-  "Every scan and every walk gets written to the microSD card as a session "
-  "you can open later.",
-
-  "Opening a session replays it, so the screens fill with that session's "
-  "results instead of the live ones. Every header says REPLAY so you always "
-  "know which you're reading. You can compare two to see what changed.",
-};
-
-static const char *const c_tools[] = {
-  "Trackers nearby, drones broadcasting the Remote ID they're required to, "
-  "and this walkthrough.\n"
-  "The Canary lives here too, and it gets its own section next.",
-};
-
-static const char *const c_canary[] = {
-  "Everything else here only listens. The Canary is the exception: it joins "
-  "one network you pick, looks at what that network does to a device on it, "
-  "and leaves.\n"
-  "It checks what you can't see from outside - whether names are being "
-  "redirected, whether web traffic is intercepted, whether an encrypted "
-  "connection is really end to end.",
-
-  "There are two switches.\n"
-  "Canary is the gate. Nothing transmits until you turn it on, and it's off "
-  "when the device is new.\n"
-  "Auto-test is what an armed device may do by itself: test OPEN networks, "
-  "the ones anybody can join. Turn it off and the Canary only goes where you "
-  "point it.",
-
-  "To test one yourself, open a network from Networks and press "
-  "[ CANARY TEST ] at the bottom of its first page - or use Test a network on "
-  "the Canary page. Open networks need nothing. For one with a password, you "
-  "type it in; it's held in memory for the test and erased afterwards.",
-
-  "The result says whether it joined and what the network answered. [Next] "
-  "turns the page, [Sel] opens the full evidence - every reading it took and "
-  "what each one means - and [Back] brings you back here.\n"
-  "It leaves the network as soon as the answers are in, and shows you the "
-  "proof that it did.",
-
-  "It sends four requests in total: two name lookups, one web request, one "
-  "encrypted one. It never scans the network, never touches other devices on "
-  "it, and never turns off certificate checking.\n"
-  "A clean result means nothing looked wrong in that moment. It is not a "
-  "promise that a network is safe.",
-};
-
-static const char *const c_basic[] = {
-  "There are two ways to read this thing.\n"
-  "The simple one is a short menu with the headline answers. Is anything "
-  "wrong, what's around me, what did Bluetooth find. That's what comes up "
-  "when it starts.\n"
-  "The full one is these pages, everything filed into sections.",
-
-  "This switches to the simple view.\n"
-  "From there hold [Back] to get to the top, then Settings, then Adv UI to "
-  "come back to these pages.",
-};
-
-static const char *const c_sleep[] = {
-  "The screen can blank itself to the logo after a while and wake on a "
-  "touch. It's off at the moment, and it stays off while you're reading this "
-  "so it can't blank a card halfway through a sentence.",
-
-  "Settings opens on [Sel]. Turn Sleep screen on if you want it, then "
-  "[Back].",
-};
-
-static const char *const c_done[] = {
-  "Names, addresses and the networks devices ask for get recorded so they "
-  "can be shown to you. They stay on this device and on its card.\n"
-  "Nothing is uploaded. No account, no cloud, no telemetry.",
-
-  "Hold [Back] from anywhere to come out to the top.\n"
-  "Run this again whenever you want. Tools, then Walkthrough.\n"
-  "Have a look around. Nothing in here changes anything until you tell it "
-  "to.",
-};
-
-#define SEC(nm, arr, fn, act) \
-    { nm, arr, (uint8_t)(sizeof(arr) / sizeof(arr[0])), fn, act }
-
-static const tour_section_t k_sections[] = {
-    SEC("START",       c_start,  NULL,              NULL),
-    SEC("SCAN",        c_scan,   do_scan,           "run the scan"),
-    SEC("BOOT SCAN",   c_boot,   open_settings,     "open Settings"),
-    SEC("NETWORKS",    c_wifi,   open_one_wifi,     "open a network"),
-    SEC("BLUETOOTH",   c_ble,    open_one_ble,      "open a device"),
-    SEC("PRIVACY",     c_priv,   open_privacy,      "open Privacy"),
-    SEC("SUMMARY",     c_sum,    open_summary,      "read the summary"),
-    SEC("YOUR VIEW",   c_sumcfg, open_sumcfg,       "choose the blocks"),
-    SEC("PLACES",      c_env,    open_environments, "see the places"),
-    SEC("MOVING",      c_move,   open_motion,       "open Movement"),
-    SEC("STORAGE",     c_store,  open_sd,           "open the card"),
-    SEC("TOOLS",       c_tools,  open_tools,        "open Tools"),
-    SEC("THE CANARY",  c_canary, open_canary,       "open the Canary"),
-    SEC("SIMPLE VIEW", c_basic,  open_basic,        "show the simple view"),
-    SEC("SLEEP",       c_sleep,  open_settings,     "open Settings"),
-    SEC("DONE",        c_done,   NULL,              NULL),
-};
-
-#define SECTIONS ((uint8_t)(sizeof(k_sections) / sizeof(k_sections[0])))
-
-static uint8_t s_unlocked;
-static bool    s_done;
-
-uint8_t sc_tour_steps(void) { return SECTIONS; }
+#define STEPS ((uint8_t)(sizeof(k_steps) / sizeof(k_steps[0])))
 
 void sc_tour_init(void)
 {
@@ -312,153 +214,201 @@ static void save_done(bool done)
     nvs_close(h);
 }
 
-void sc_tour_mark_done(void) { save_done(true); ESP_LOGI(TAG, "walkthrough done"); }
-void sc_tour_reset(void)     { save_done(false); }
+void sc_tour_reset(void) { save_done(false); }
 
-#define TOUR_LINE_H   9
-#define TOUR_BODY_Y   (UI_WIN_Y + 12)
-
-static int body_rows(void)
+static int level(void)
 {
-    int h = UI_WIN_Y1 - TOUR_BODY_Y - TOUR_LINE_H;
-    int n = h / TOUR_LINE_H;
-    return n < 1 ? 1 : n;
+    if (!s_on || !sc_adv_active()) return -1;
+    return sc_adv_levels_above(&page_tour);
 }
 
-static int body_cols(void) { return UI_COLS_FROM(UI_WIN_X); }
+bool sc_tour_showing(void) { return level() >= 0; }
+void sc_tour_did_it(void)  { if (s_on) s_did = true; }
 
-static int card_screens(const char *text)
+void sc_tour_scan_done(void)
 {
-    int lines = display_wrap_count(text, body_cols());
-    int rows  = body_rows();
-    int n = (lines + rows - 1) / rows;
-    return n < 1 ? 1 : n;
+    s_scanned = true;
+    s_did = true;
 }
 
-static int section_screens(uint8_t sec)
+static void unwind(void)
 {
-    int n = 0;
-    for (uint8_t c = 0; c < k_sections[sec].n; c++)
-        n += card_screens(k_sections[sec].cards[c]);
-    return n;
+    s_on = false;
+    for (int i = 0; i < 8 && sc_adv_levels_above(&page_tour) > 1; i++) sc_adv_back();
+    sc_adv_pop_to(&page_tour);
+    s_on = true;
 }
 
-static uint8_t section_first_page(uint8_t sec)
+static void finish(const char *how)
 {
-    int n = 0;
-    for (uint8_t i = 0; i < sec && i < SECTIONS; i++) n += section_screens(i);
-    return (uint8_t)(n > 255 ? 255 : n);
+    unwind();
+    s_on = false;
+    if (!s_done) save_done(true);
+    ESP_LOGI(TAG, "walkthrough %s", how);
+    sc_adv_tour_finished();
 }
 
-static void locate(uint8_t page, uint8_t *sec_out, const char **text_out,
-                   int *first_line, bool *last_of_section)
+static void go(int step)
 {
-    int rows = body_rows();
-    uint8_t acc = 0;
+    if (step >= STEPS) { finish("finished"); return; }
 
-    for (uint8_t sec = 0; sec < SECTIONS; sec++) {
-        int secn = section_screens(sec);
-        if (page < acc + secn) {
-            uint8_t inner = (uint8_t)(page - acc);
-            for (uint8_t c = 0; c < k_sections[sec].n; c++) {
-                int cs = card_screens(k_sections[sec].cards[c]);
-                if (inner < cs) {
-                    if (sec_out)         *sec_out    = sec;
-                    if (text_out)        *text_out   = k_sections[sec].cards[c];
-                    if (first_line)      *first_line = inner * rows;
-                    if (last_of_section) *last_of_section = (page + 1 == acc + secn);
-                    return;
-                }
-                inner = (uint8_t)(inner - cs);
-            }
-        }
-        acc = (uint8_t)(acc + secn);
+    unwind();
+
+    s_step = (uint8_t)step;
+    s_did  = false;
+    ESP_LOGI(TAG, "step %u/%u", (unsigned)(s_step + 1), (unsigned)STEPS);
+    if (k_steps[s_step].open) sc_adv_push_page(k_steps[s_step].open());
+}
+
+bool sc_tour_card_next(void)
+{
+    if (level() != 0) return false;
+    go(s_step + 1);
+    return true;
+}
+
+bool sc_tour_back(void)
+{
+    int l = level();
+    if (l < 0 || l > 1 || s_step == 0) return false;
+    go(s_step - 1);
+    return true;
+}
+
+#define LINE_H     9
+#define STRIP_X    (CARD_X + 1)
+#define STRIP_W    (CARD_W - 2)
+#define STRIP_COLS ((STRIP_W - 4) / 6)
+#define STRIP_ROWS 5
+#define BTN_H      14
+#define SKIP_W     34
+#define CONT_W     58
+
+static const char *strip_text(void)
+{
+    static char buf[96];
+    const step_t *st = &k_steps[s_step];
+    if (!st->open) return NULL;
+
+    if (st->open == o_name) {
+        snprintf(buf, sizeof(buf), s_did ? "Good to meet you, %s."
+                 : "Your pup is called %s. Type a new name and tap OK, or keep it.",
+                 virtual_pup_name());
+        return buf;
     }
-
-    if (sec_out)         *sec_out    = (uint8_t)(SECTIONS - 1);
-    if (text_out)        *text_out   = k_sections[SECTIONS - 1].cards[0];
-    if (first_line)      *first_line = 0;
-    if (last_of_section) *last_of_section = true;
+    return (s_did && st->did) ? st->did : st->text;
 }
 
-static uint8_t tour_pages(void)
+static int strip_lines(void)
 {
-    int total = 0;
-    for (uint8_t i = 0; i <= s_unlocked && i < SECTIONS; i++)
-        total += section_screens(i);
-    return (uint8_t)(total > 255 ? 255 : total);
+    const char *t = strip_text();
+    int n = t ? display_wrap_count(t, STRIP_COLS) : 0;
+    return n > STRIP_ROWS ? STRIP_ROWS : n;
 }
 
-static void tour_unlock_next(void)
+int sc_tour_strip_height(void)
 {
-    if (s_unlocked + 1 < SECTIONS) s_unlocked++;
+    int l = level();
+    if (l < 0) return 0;
+    if (l > 1 && k_steps[s_step].look) s_did = true;
+    return 3 + strip_lines() * LINE_H + BTN_H + 2;
 }
 
-void sc_tour_next_step(void)
+static void strip_button(int x, int y, int w, const char *label,
+                         uint16_t face, uint16_t ink)
 {
-    uint8_t sec;
-    locate(sc_adv_page_index(), &sec, NULL, NULL, NULL);
-    if (s_unlocked == sec) tour_unlock_next();
-    sc_adv_set_page_index(section_first_page((uint8_t)(sec + 1)));
+    display_fill_rect(x, y, w, BTN_H, UI_THEME_LINE);
+    display_fill_rect(x + 1, y + 1, w - 2, BTN_H - 2, face);
+    display_draw_string(x + (w - (int)strlen(label) * 6 + 1) / 2, y + 4,
+                        label, ink, face, 1);
+}
+
+void sc_tour_draw_strip(void)
+{
+    if (level() < 0) return;
+
+    const int y0 = UI_WIN_Y1;
+    display_fill_rect(STRIP_X, y0, STRIP_W, g_ui_strip_h, UI_THEME_PANEL_ALT);
+    display_fill_rect(STRIP_X, y0, STRIP_W, 1, UI_THEME_LINE);
+
+    int lines = strip_lines();
+    if (lines)
+        display_draw_wrapped_from(STRIP_X + 2, y0 + 3, strip_text(),
+                                  UI_THEME_INK, UI_THEME_PANEL_ALT,
+                                  STRIP_COLS, 0, lines, LINE_H);
+
+    const int by = y0 + g_ui_strip_h - BTN_H - 1;
+    if (s_step + 1 < STEPS)
+        strip_button(STRIP_X + 1, by, SKIP_W, "Skip", UI_THEME_PANEL_ALT, UI_THEME_INK);
+
+    char pos[10];
+    snprintf(pos, sizeof(pos), "%u/%u", (unsigned)(s_step + 1), (unsigned)STEPS);
+    const int mid0 = STRIP_X + 1 + SKIP_W, mid1 = STRIP_X + STRIP_W - 1 - CONT_W;
+    display_draw_string(mid0 + (mid1 - mid0 - (int)strlen(pos) * 6) / 2, by + 4,
+                        pos, UI_THEME_MUTED, UI_THEME_PANEL_ALT, 1);
+
+    const step_t *st = &k_steps[s_step];
+    bool ready = s_did || !st->open || (!st->did && st->open != o_name);
+    strip_button(mid1, by, CONT_W, s_step + 1 >= STEPS ? "Finish" : "Continue",
+                 ready ? UI_THEME_ACCENT : UI_THEME_PANEL_ALT,
+                 ready ? UI_THEME_ONACC : UI_THEME_INK);
+}
+
+bool sc_tour_strip_tap(int x, int y)
+{
+    if (level() < 0 || g_ui_strip_h <= 0) return false;
+    if (y < UI_WIN_Y1 || y >= UI_WIN_Y1 + g_ui_strip_h) return false;
+
+    if (y >= UI_WIN_Y1 + g_ui_strip_h - BTN_H - 4) {
+        if (x < STRIP_X + SKIP_W + 6) { if (s_step + 1 < STEPS) finish("skipped"); }
+        else if (x >= STRIP_X + STRIP_W - CONT_W - 6)    go(s_step + 1);
+    }
+    return true;
 }
 
 static void tour_render(uint8_t page)
 {
-    uint8_t sec; const char *text; int first; bool last;
-    locate(page, &sec, &text, &first, &last);
+    (void)page;
+    const step_t *st = &k_steps[s_step];
+    const char *text = st->text;
 
     display_page_begin();
+    display_draw_title(st->title ? st->title : "WALKTHROUGH", NULL);
 
-    char title[28];
-    snprintf(title, sizeof(title), "TUTORIAL: %s", k_sections[sec].name);
-    display_details_chrome_actions(title, page, tour_pages(), "Next", "Back");
+    int y = UI_WIN_Y + 2;
+    int cols = UI_COLS_FROM(UI_WIN_X);
+    int rows = display_wrap_count(text, cols);
+#if SC_PANEL_LARGE
 
-    display_draw_wrapped_from(UI_WIN_X, TOUR_BODY_Y, text,
-                              UI_THEME_INK, UI_THEME_BG,
-                              body_cols(), first, body_rows(), TOUR_LINE_H);
-
-    if (last && k_sections[sec].open && k_sections[sec].action) {
-        char hint[32];
-        snprintf(hint, sizeof(hint), "[Sel] %s", k_sections[sec].action);
-        display_draw_string(UI_WIN_X, UI_WIN_Y1 - TOUR_LINE_H,
-                            hint, UI_THEME_OK, UI_THEME_BG, 1);
+    if (y + SNIFFCHECK_SAFE_LG_H + 4 + rows * LINE_H <= UI_WIN_Y1) {
+        display_blit_verdict_lg(y, VERDICT_GREEN);
+        y += SNIFFCHECK_SAFE_LG_H + 4;
     }
-
-    if (last && !k_sections[sec].open && sec == s_unlocked)
-        tour_unlock_next();
-
-    if (last && sec + 1 >= SECTIONS && !s_done) sc_tour_mark_done();
+#endif
+    int fit = (UI_WIN_Y1 - y) / LINE_H;
+    display_draw_wrapped_from(UI_WIN_X, y, text, UI_THEME_INK, UI_THEME_BG,
+                              cols, 0, rows < fit ? rows : fit, LINE_H);
 }
 
 static const sc_page_t *tour_row(uint8_t idx)
 {
     (void)idx;
-    uint8_t sec; bool last;
-    locate(sc_adv_page_index(), &sec, NULL, NULL, &last);
-
-    if (!last || !k_sections[sec].open) { sc_adv_next(); return NULL; }
-
-    const sc_page_t *p = k_sections[sec].open();
-    if (s_unlocked == sec) tour_unlock_next();
-    sc_adv_set_page_index(section_first_page((uint8_t)(sec + 1)));
-    return p;
+    sc_tour_card_next();
+    return NULL;
 }
 
 static const sc_page_t page_tour = {
     .title         = "WALKTHROUGH",
     .render_custom = tour_render,
-    .page_count    = tour_pages,
     .on_row        = tour_row,
-
     .no_wrap       = true,
 };
 
-bool sc_tour_showing(void) { return sc_adv_top_page() == &page_tour; }
-
 const sc_page_t *sc_tour_page(void)
 {
-
-    s_scanned  = false;
-    s_unlocked = 0;
+    s_on      = true;
+    s_step    = 0;
+    s_did     = false;
+    s_scanned = false;
     return &page_tour;
 }

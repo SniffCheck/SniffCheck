@@ -11,8 +11,10 @@
 #include "esp_lcd_panel_ops.h"
 #include "esp_lcd_panel_vendor.h"
 #include "font5x7.h"
+#include "plat_board.h"
+#if !SC_PLAT_CYD
 #include "sc_board.h"
-#include "wsc5_pins.h"
+#endif
 
 static const char *TAG = "lcd";
 
@@ -42,21 +44,30 @@ static bool on_done(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t 
 esp_err_t lcd_init(void)
 {
 
-    gpio_set_direction(WSC5_PIN_SD_CS, GPIO_MODE_OUTPUT);
-    gpio_set_level(WSC5_PIN_SD_CS, 1);
+    gpio_set_direction(PLAT_PIN_SD_CS, GPIO_MODE_OUTPUT);
+    gpio_set_level(PLAT_PIN_SD_CS, 1);
 
     spi_bus_config_t bus = {
-        .sclk_io_num = WSC5_PIN_SCK, .mosi_io_num = WSC5_PIN_MOSI, .miso_io_num = WSC5_PIN_MISO,
+        .sclk_io_num = PLAT_PIN_SCK, .mosi_io_num = PLAT_PIN_MOSI, .miso_io_num = PLAT_PIN_MISO,
         .quadwp_io_num = -1, .quadhd_io_num = -1,
         .max_transfer_sz = LCD_W * ROWS_PER_TX * 2 + 64,
     };
     ESP_RETURN_ON_ERROR(spi_bus_initialize(LCD_HOST, &bus, SPI_DMA_CH_AUTO), TAG, "spi bus");
 
+#if SC_PLAT_CYD
+
+    gpio_set_direction(PLAT_PIN_TOUCH_CS, GPIO_MODE_OUTPUT);
+    gpio_set_level(PLAT_PIN_TOUCH_CS, 1);
+    gpio_set_direction(PLAT_PIN_LCD_BL, GPIO_MODE_OUTPUT);
+    gpio_set_level(PLAT_PIN_LCD_BL, 0);
+#else
+
     ESP_RETURN_ON_ERROR(sc_board_panel_reset(), TAG, "panel reset via CH32V003");
+#endif
 
     esp_lcd_panel_io_handle_t io;
     esp_lcd_panel_io_spi_config_t io_cfg = {
-        .dc_gpio_num = WSC5_PIN_LCD_DC, .cs_gpio_num = WSC5_PIN_LCD_CS,
+        .dc_gpio_num = PLAT_PIN_LCD_DC, .cs_gpio_num = PLAT_PIN_LCD_CS,
         .pclk_hz = LCD_CLK_HZ, .lcd_cmd_bits = 8, .lcd_param_bits = 8,
         .spi_mode = 0, .trans_queue_depth = 4,
         .on_color_trans_done = on_done,
@@ -68,8 +79,12 @@ esp_err_t lcd_init(void)
         .reset_gpio_num = -1, .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB, .bits_per_pixel = 16,
     };
     ESP_RETURN_ON_ERROR(esp_lcd_new_panel_st7789(io, &pc, &s_panel), TAG, "st7789");
+#if SC_PLAT_CYD
+
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(s_panel), TAG, "reset");
+#endif
     ESP_RETURN_ON_ERROR(esp_lcd_panel_init(s_panel), TAG, "init");
-    ESP_RETURN_ON_ERROR(esp_lcd_panel_invert_color(s_panel, true), TAG, "invert");
+    ESP_RETURN_ON_ERROR(esp_lcd_panel_invert_color(s_panel, PLAT_LCD_INVERT), TAG, "invert");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_swap_xy(s_panel, false), TAG, "swap");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_mirror(s_panel, PORTRAIT_MIRROR_X, PORTRAIT_MIRROR_Y), TAG, "mirror");
     ESP_RETURN_ON_ERROR(esp_lcd_panel_set_gap(s_panel, 0, 0), TAG, "gap");
@@ -78,7 +93,11 @@ esp_err_t lcd_init(void)
     if (!s_buf) return ESP_ERR_NO_MEM;
     lcd_fill(0, 0, LCD_W, LCD_H, 0);
     ESP_RETURN_ON_ERROR(esp_lcd_panel_disp_on_off(s_panel, true), TAG, "on");
+#if SC_PLAT_CYD
+    gpio_set_level(PLAT_PIN_LCD_BL, 1);
+#else
     sc_board_backlight_set(80);
+#endif
     return ESP_OK;
 }
 

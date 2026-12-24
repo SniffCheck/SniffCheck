@@ -34,6 +34,8 @@ uint16_t    capture_writer_last_scan(void);
 
 void capture_writer_init(uint32_t boot_count);
 
+void capture_set_position(bool valid, int32_t lat_e7, int32_t lon_e7);
+
 void capture_emit_header(void);
 
 void capture_emit_codebook(void);

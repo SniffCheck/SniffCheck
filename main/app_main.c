@@ -27,6 +27,7 @@
 #include "esp_psram.h"
 #endif
 #include <string.h>
+#include <time.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <ctype.h>
@@ -78,7 +79,11 @@
 #include "virtual_pup_walk.h"
 #include "ui_activity.h"
 #include "pup_trophy.h"
-#if SC_BUILD_WSC5
+#if SC_PLATFORM_CYD
+#include "sc_gps.h"
+#include "sc_batt.h"
+#endif
+#if SC_ON_PLATFORM
 #include "wsc5_survey.h"
 #include "wifi_mesh.h"
 extern const sc_page_t *sc_adv_survey_report_page(void);
@@ -256,6 +261,101 @@ static volatile bool s_rescan_after_dl = false;
 static volatile bool s_web_ap_relaunch = false;
 
 static volatile bool s_force_rescan = false;
+
+enum { SM_WIFI = 1, SM_BLE = 2, SM_SDR = 4, SM_154 = 8, SM_DEEP = 16 };
+#define SM_LOCAL  (SM_WIFI | SM_BLE)
+#define SM_RADIOS (SM_SDR | SM_154)
+#define SC_PRESETS 3
+static uint8_t s_scan_mask = SM_LOCAL;
+static uint8_t s_preset[SC_PRESETS];
+static bool    s_boot_ask;
+
+static void scan_cfg_save(void)
+{
+    nvs_handle_t h;
+    if (sc_nvs_open("sccfg", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_u8(h, "smask", s_scan_mask);
+    nvs_set_u8(h, "boot_ask", s_boot_ask);
+    nvs_set_blob(h, "spre", s_preset, sizeof(s_preset));
+    nvs_commit(h); nvs_close(h);
+}
+
+static void scan_cfg_load(void)
+{
+    nvs_handle_t h; uint8_t v;
+    if (sc_nvs_open("sccfg", NVS_READONLY, &h) != ESP_OK) return;
+    if (nvs_get_u8(h, "smask", &v) == ESP_OK && v) s_scan_mask = v;
+    if (nvs_get_u8(h, "boot_ask", &v) == ESP_OK) s_boot_ask = v != 0;
+    size_t n = sizeof(s_preset);
+    nvs_get_blob(h, "spre", s_preset, &n);
+    nvs_close(h);
+}
+
+#define REDACT_PLACES 8
+static char s_redact_place[REDACT_PLACES][ENV_LABEL_MAX];
+
+static size_t redact_tok(const char *p, const char *name)
+{
+    if (!name || name[0] == 0 || name[0] == '<' || name[1] == 0) return 0;
+    if (strncmp(p, "WIFI ", 5) == 0) return 0;
+
+    for (int i = 0; i < UI_THEME_COUNT; i++)
+        if (strcmp(p, display_theme_name((ui_theme_mode_t)i)) == 0) return 0;
+    size_t k = 0;
+    while (name[k] && p[k] && p[k] == name[k]) k++;
+    if (name[k] == 0 || (k >= 4 && (p[k] == 0 || p[k] == '.' || p[k] == '~' || p[k] == ' '))) {
+        while (p[k] == '.' || p[k] == '~') k++;
+        return k;
+    }
+    return 0;
+}
+
+static size_t redact_match(const char *p)
+{
+    size_t best = 0, k;
+    if ((k = redact_tok(p, download_mode_get_ssid())) > best) best = k;
+    if ((k = redact_tok(p, download_mode_get_passphrase())) > best) best = k;
+    for (uint16_t i = 0; i < s_score_count; i++)
+        if ((k = redact_tok(p, s_scores[i].ssid)) > best) best = k;
+    uint16_t sn = wifi_sniffer_bssid_count();
+    for (uint16_t i = 0; i < sn; i++) {
+        const sniffer_rec_t *r = wifi_sniffer_at(i);
+        if (r && (k = redact_tok(p, r->ssid)) > best) best = k;
+    }
+    for (uint16_t i = 0; i < s_ble.count; i++)
+        if ((k = redact_tok(p, s_ble.devices[i].name)) > best) best = k;
+    for (uint16_t i = 0; i < probe_req_log_entry_count(); i++) {
+        const probe_req_log_entry_t *e = probe_req_log_entry_at(i);
+        if (e && (k = redact_tok(p, e->ssid)) > best) best = k;
+    }
+    for (int i = 0; i < REDACT_PLACES; i++)
+        if ((k = redact_tok(p, s_redact_place[i])) > best) best = k;
+    return best;
+}
+
+static void redact_refresh_places(void)
+{
+    static env_entry_t e[REDACT_PLACES];
+    memset(s_redact_place, 0, sizeof(s_redact_place));
+    int n = env_learn_list(e, REDACT_PLACES);
+    for (int i = 0; i < n; i++) strlcpy(s_redact_place[i], e[i].label, sizeof(s_redact_place[i]));
+}
+
+static const char *scan_mask_desc(uint8_t m, char *buf, size_t n)
+{
+    if ((m & (SM_LOCAL | SM_RADIOS)) == (SM_LOCAL | SM_RADIOS)) {
+        snprintf(buf, n, "All radios%s", (m & SM_DEEP) ? ", deep" : "");
+        return buf;
+    }
+    snprintf(buf, n, "%s%s%s%s%s",
+             (m & SM_WIFI) ? "WiFi " : "", (m & SM_BLE) ? "BLE " : "",
+             (m & SM_SDR) ? "SDR " : "", (m & SM_154) ? "Zigbee " : "",
+             (m & SM_DEEP) ? "deep" : "");
+    size_t l = strlen(buf);
+    while (l && buf[l - 1] == ' ') buf[--l] = 0;
+    if (!l) snprintf(buf, n, "nothing");
+    return buf;
+}
 
 static volatile bool     s_capture_after_dl = false;
 static volatile uint8_t  s_capture_kind = 0;
@@ -588,7 +688,7 @@ static void settings_load(void)
     }
     uint8_t tour_boot;
     if (nvs_get_u8(h, "tour_boot", &tour_boot) == ESP_OK) {
-        s_tour_at_boot = tour_boot ? 1 : 0;
+        s_tour_at_boot = tour_boot > 2 ? 1 : (int8_t)tour_boot;
     }
 
     uint8_t theme = (uint8_t)s_theme_mode;
@@ -1169,6 +1269,12 @@ static void render_learn_confirm_locked(void)
         snprintf(head, sizeof(head), "here: place %d", (int)env.cur + 1);
     else
         snprintf(head, sizeof(head), "%u places known", (unsigned)env.count);
+#if SC_ON_PLATFORM
+    {
+        char d[28];
+        snprintf(head, sizeof(head), "Radios: %s", scan_mask_desc(s_scan_mask, d, sizeof(d)));
+    }
+#endif
     display_fit_cols(head, sizeof(head), UI_COLS_FROM(UI_WIN_X));
     display_draw_string(UI_WIN_X + 2, UI_WIN_Y + 1, head,
                         UI_THEME_MUTED, UI_THEME_BG, 1);
@@ -1190,51 +1296,186 @@ static void render_learn_confirm_locked(void)
 #endif
 }
 
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
 
-enum { PICK_SCAN, PICK_ADV, PICK_LEARN, PICK_EXTRA, PICK_BACK, PICK_ROWS };
+enum { PK_REPEAT, PK_FULL, PK_LOCAL, PK_WIFI, PK_BLE, PK_RADIOS,
+       PK_PRESET0, PK_PRESET1, PK_PRESET2, PK_CUSTOM, PK_LEARN, PK_BACK };
+
+enum { CU_WIFI, CU_BLE, CU_SDR, CU_154, CU_DEEP, CU_START, CU_SAVE, CU_BACK, CU_ROWS };
 static uint8_t s_pick_sel;
-static bool    s_pick_extra;
+static bool    s_pick_custom;
+static bool    s_pick_learn;
+static uint8_t s_custom_mask = SM_LOCAL;
 static bool    s_learn_extra;
 static bool    s_pick_failed;
 static void    render_ui_locked(void);
 
+static uint8_t pick_rows(uint8_t *k)
+{
+    uint8_t n = 0;
+    k[n++] = PK_REPEAT; k[n++] = PK_FULL; k[n++] = PK_LOCAL;
+    k[n++] = PK_WIFI;   k[n++] = PK_BLE;  k[n++] = PK_RADIOS;
+    for (uint8_t i = 0; i < SC_PRESETS; i++) if (s_preset[i]) k[n++] = (uint8_t)(PK_PRESET0 + i);
+    k[n++] = PK_CUSTOM;
+    if (!s_pick_learn) k[n++] = PK_LEARN;
+    k[n++] = PK_BACK;
+    return n;
+}
+
 static void survey_handoff(uint8_t action)
 {
-    ESP_LOGW(TAG, "SCAN: handing off to SDR + 802.15.4 (action %u)", action);
+    const bool sdr = s_scan_mask & SM_SDR, zb = s_scan_mask & SM_154;
+    ESP_LOGW(TAG, "SCAN: handing off to %s%s(action %u)", sdr ? "SDR " : "", zb ? "802.15.4 " : "", action);
     s_ui_mode = UI_MODE_SCANNING;
-    display_scan_stage_static("SDR");
+    display_scan_stage_static(sdr ? "SDR" : "ZIGBEE");
     display_scan_walk_frame(display_scan_walk_x_min(), false, 0);
     display_flush();
     led_apply(128, 0, 128, 8);
-    s_pick_failed = !wsc5_survey_start_act(action);
+    s_pick_failed = !wsc5_survey_start_sel(action, sdr, zb);
+    s_pick_custom = false;
+    s_ui_mode = UI_MODE_SCAN_PICK;
+    render_ui_locked();
+}
+
+static void scan_run_mask(uint8_t m)
+{
+    if (!(m & (SM_LOCAL | SM_RADIOS))) m |= SM_LOCAL;
+    s_scan_mask = m;
+    scan_cfg_save();
+    if (s_pick_learn) {
+
+        s_pick_learn = false;
+        s_pick_custom = false;
+        s_learn_extra = (m & SM_RADIOS) != 0;
+        s_learn_sel = 0;
+        s_ui_mode = UI_MODE_LEARN_CONFIRM;
+        render_ui_locked();
+        return;
+    }
+    char d[32];
+    ESP_LOGI(TAG, "SCAN_PICK: run %s", scan_mask_desc(m, d, sizeof(d)));
+    if (m & SM_RADIOS) { survey_handoff(SC_SURVEY_ACT_ADV); return; }
+    s_force_rescan = true;
+    s_ui_mode = UI_MODE_SCANNING;
+    display_scan_stage_static((m & SM_WIFI) ? "WiFi" : "BLUETOOTH");
+    led_apply(128, 0, 128, 8);
+}
+
+static void scan_pick_open(void)
+{
+    s_pick_learn = false;
+    s_pick_sel = 0;
+    s_pick_custom = false;
+    s_pick_failed = false;
     s_ui_mode = UI_MODE_SCAN_PICK;
     render_ui_locked();
 }
 
 static void render_scan_pick_locked(void)
 {
+    char d[32], lab[40];
     display_page_begin();
-    display_draw_title("SCAN", NULL);
+    display_draw_title(s_pick_custom ? "CUSTOM SCAN" : s_pick_learn ? "LEARN ENV" : "PICK A SCAN", NULL);
     display_draw_string(UI_WIN_X + 2, UI_WIN_Y + 1,
                         s_pick_failed ? "Other radios missing" :
-                        s_pick_extra ? "Adv+Learn: +SDR, Zigbee" : "WiFi + Bluetooth",
+                        s_pick_custom ? scan_mask_desc(s_custom_mask, d, sizeof(d)) :
+                        s_pick_learn ? "Which radios to learn with?" : "What should it listen to?",
                         s_pick_failed ? UI_THEME_CAUTION : UI_THEME_MUTED, UI_THEME_BG, 1);
-    if (s_pick_sel >= PICK_ROWS) s_pick_sel = 0;
-    int y = UI_WIN_Y + 10;
-    for (uint8_t i = 0; i < PICK_ROWS && y + UI_ROW_H <= UI_WIN_Y1; i++) {
-        static const char *const label[PICK_ROWS] = {
-            "Scan", "Adv scan", "Learn env", "Extra radios", "Back",
-        };
-        static const sc_icon_id_t icon[PICK_ROWS] = {
-            SC_IC_SCAN, SC_IC_SIGNAL, SC_IC_HOME, SC_IC_RADIO, SC_IC_CARET,
-        };
-        const char *val = i == PICK_EXTRA ? (s_pick_extra ? "ON" : "OFF")
-                        : (s_pick_extra && (i == PICK_ADV || i == PICK_LEARN)) ? "+" : NULL;
-        display_draw_row(y, label[i], val, icon[i], UI_THEME_INK, i == s_pick_sel);
+    uint8_t k[16], n;
+    if (s_pick_custom) { n = CU_ROWS; for (uint8_t i = 0; i < n; i++) k[i] = i; }
+    else n = pick_rows(k);
+    if (s_pick_sel >= n) s_pick_sel = 0;
+    const int top = UI_WIN_Y + 10;
+    const int fit = (UI_WIN_Y1 - top) / UI_ROW_H;
+    int first = s_pick_sel >= fit ? s_pick_sel - fit + 1 : 0;
+    int y = top;
+    for (int i = first; i < n && y + UI_ROW_H <= UI_WIN_Y1; i++) {
+        const char *label = lab, *val = NULL;
+        sc_icon_id_t icon = SC_IC_SCAN;
+        if (s_pick_custom) {
+            static const char *const cl[CU_ROWS] = { "Wi-Fi", "Bluetooth", "SDR", "Zigbee/Thread",
+                                                     "Deep scan", "Start", "Save as preset", "Back" };
+            static const uint8_t cb[CU_ROWS] = { SM_WIFI, SM_BLE, SM_SDR, SM_154, SM_DEEP, 0, 0, 0 };
+            label = cl[k[i]];
+            if (cb[k[i]]) val = (s_custom_mask & cb[k[i]]) ? "ON" : "OFF";
+            icon = k[i] == CU_BACK ? SC_IC_CARET : k[i] >= CU_START ? SC_IC_SCAN : SC_IC_RADIO;
+        } else {
+            switch (k[i]) {
+            case PK_REPEAT: snprintf(lab, sizeof(lab), "Again: %s", scan_mask_desc(s_scan_mask, d, sizeof(d))); break;
+            case PK_FULL:   label = "Full RF scan";    icon = SC_IC_SIGNAL; break;
+            case PK_LOCAL:  label = "WiFi + Bluetooth"; break;
+            case PK_WIFI:   label = "WiFi only";       break;
+            case PK_BLE:    label = "Bluetooth only";  break;
+            case PK_RADIOS: label = "SDR + Zigbee";    icon = SC_IC_RADIO; break;
+            case PK_PRESET0: case PK_PRESET1: case PK_PRESET2:
+                snprintf(lab, sizeof(lab), "P%d %s", k[i] - PK_PRESET0 + 1,
+                         scan_mask_desc(s_preset[k[i] - PK_PRESET0], d, sizeof(d)));
+                break;
+            case PK_CUSTOM: label = "Custom...";       icon = SC_IC_RADIO; break;
+            case PK_LEARN:  label = "Learn env";       icon = SC_IC_HOME;  break;
+            default:        label = "Back";            icon = SC_IC_CARET; break;
+            }
+        }
+        display_draw_row(y, label, val, icon, UI_THEME_INK, i == s_pick_sel);
         y += UI_ROW_H;
     }
     draw_menu_footer();
+}
+
+static void scan_pick_select(void)
+{
+    uint8_t k[16], n;
+    if (s_pick_custom) {
+        static const uint8_t cb[CU_ROWS] = { SM_WIFI, SM_BLE, SM_SDR, SM_154, SM_DEEP, 0, 0, 0 };
+        uint8_t r = s_pick_sel;
+        if (r < CU_ROWS && cb[r]) { s_custom_mask ^= cb[r]; render_ui_locked(); return; }
+        if (r == CU_START) { scan_run_mask(s_custom_mask); return; }
+        if (r == CU_SAVE) {
+
+            uint8_t i = 0;
+            while (i < SC_PRESETS && s_preset[i]) i++;
+            if (i == SC_PRESETS) {
+                memmove(s_preset, s_preset + 1, SC_PRESETS - 1);
+                i = SC_PRESETS - 1;
+            }
+            s_preset[i] = s_custom_mask ? s_custom_mask : SM_LOCAL;
+            scan_cfg_save();
+            ESP_LOGI(TAG, "SCAN_PICK: saved preset %u", (unsigned)(i + 1));
+        }
+        s_pick_custom = false;
+        s_pick_sel = 0;
+        render_ui_locked();
+        return;
+    }
+    n = pick_rows(k);
+    if (s_pick_sel >= n) s_pick_sel = 0;
+    switch (k[s_pick_sel]) {
+    case PK_REPEAT: scan_run_mask(s_scan_mask); break;
+    case PK_FULL:   scan_run_mask(SM_LOCAL | SM_RADIOS | SM_DEEP); break;
+    case PK_LOCAL:  scan_run_mask(SM_LOCAL); break;
+    case PK_WIFI:   scan_run_mask(SM_WIFI); break;
+    case PK_BLE:    scan_run_mask(SM_BLE); break;
+    case PK_RADIOS: scan_run_mask(SM_RADIOS); break;
+    case PK_PRESET0: case PK_PRESET1: case PK_PRESET2:
+        scan_run_mask(s_preset[k[s_pick_sel] - PK_PRESET0]); break;
+    case PK_CUSTOM:
+        s_custom_mask = s_scan_mask;
+        s_pick_custom = true;
+        s_pick_sel = 0;
+        render_ui_locked();
+        break;
+    case PK_LEARN:
+        s_pick_learn = true;
+        s_pick_sel = 0;
+        render_ui_locked();
+        ESP_LOGI(TAG, "SCAN_PICK: sel -> learn radios");
+        break;
+    default:
+        s_pick_learn = false;
+        s_ui_mode = UI_MODE_MAIN;
+        render_ui_locked();
+        break;
+    }
 }
 #endif
 
@@ -1515,11 +1756,12 @@ static void render_pup_locked(void)
 
 static void render_pup_levelup(uint16_t level, vp_title_t title)
 {
-    char line[32];
+    char line[48];
     display_page_begin();
     display_blit_sitting(PY(2));
     draw_center_clip(PY(26), "LEVEL UP!", UI_THEME_OK, UI_THEME_BG, 2);
-    snprintf(line, sizeof(line), "Suz reached Lv %u", (unsigned)level);
+    snprintf(line, sizeof(line), "%s reached Lv %u",
+             virtual_pup_name(), (unsigned)level);
     draw_center_clip(PY(50), line, UI_THEME_INK, UI_THEME_BG, 1);
     draw_center_clip(PY(60), virtual_pup_title_label(title),
                      pup_title_color(title), UI_THEME_BG, 1);
@@ -1822,7 +2064,7 @@ static uint8_t results_panes(results_pane_t *panes)
         panes[n++] = RPANE_BLE;
         panes[n++] = RPANE_PROBES;
     }
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
 
     panes[n++] = RPANE_MESH;
     if (wsc5_survey_has_rf())         panes[n++] = RPANE_RF;
@@ -1864,7 +2106,7 @@ static void render_options_locked(void)
                            icon = SC_IC_SIGNAL;  break;
         case RPANE_PUP:    name = "Pup";    count = vpst.level;
                            icon = SC_IC_HOME;    break;
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
         case RPANE_MESH:   name = "Mesh";
                            count = (int)wifi_mesh_count() + (wsc5_survey_mesh_nets() > 0 ? wsc5_survey_mesh_nets() : 0);
                            icon = SC_IC_RADIO;   break;
@@ -3118,7 +3360,11 @@ static void qr_draw_cb(esp_qrcode_handle_t qr)
     led_reassert();
     for (int y = 0; y < size; y++) {
         for (int x = 0; x < size; x++) {
-            if (esp_qrcode_get_module(qr, x, y)) {
+
+            const bool corner = (x < 7 && y < 7) || (x >= size - 7 && y < 7) || (x < 7 && y >= size - 7);
+            const bool hide = display_redact_on() && download_mode_get_client_count() == 0 && !corner;
+            if (hide ? ((x > 7 && y > 7) || (x > 7 && x < size - 8) || (y > 7 && y < size - 8))
+                     : esp_qrcode_get_module(qr, x, y)) {
                 display_fill_rect(s_qr_x0 + (border + x) * scale,
                                   s_qr_y0 + (border + y) * scale,
                                   scale, scale, COLOR_BLACK);
@@ -3278,6 +3524,7 @@ static void menu_render(void);
 
 static void render_ui_locked(void)
 {
+    if (s_ui_mode != UI_MODE_ADV) g_ui_strip_h = 0;
     switch (s_ui_mode) {
     case UI_MODE_MAIN:          render_main_locked();          break;
     case UI_MODE_MENU:          menu_render();                 break;
@@ -3313,7 +3560,7 @@ static void render_ui_locked(void)
     case UI_MODE_DOWNLOAD_ACTIVE:  render_download_active_locked();  break;
     case UI_MODE_LEARN_CONFIRM: render_learn_confirm_locked(); break;
     case UI_MODE_LEARN_WAIT:    render_learn_wait_locked();    break;
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
     case UI_MODE_SCAN_PICK:     render_scan_pick_locked();     break;
 #endif
     case UI_MODE_SCANNING: break;
@@ -3546,11 +3793,20 @@ static const char *menuval_brightness(void)
 }
 static const char *menuval_led(void)     { return s_led_enabled     ? "ON" : "OFF"; }
 static const char *menuval_auto_ap(void) { return s_auto_ap_enabled ? "ON" : "OFF"; }
-static const char *menuval_boot_scan(void) { return s_boot_scan_enabled ? "ON" : "OFF"; }
+static const char *menuval_boot_scan(void)
+{
+#if SC_ON_PLATFORM
+    return !s_boot_scan_enabled ? "OFF" : s_boot_ask ? "ASK" : "LAST";
+#else
+    return s_boot_scan_enabled ? "ON" : "OFF";
+#endif
+}
 
 static bool device_used(void) { return sc_tour_done() || pup_trophy_scan_count() > 0; }
 static bool tour_at_boot(void)
 {
+
+    if (s_tour_at_boot == 2) return !sc_tour_done();
     return s_tour_at_boot >= 0 ? (s_tour_at_boot != 0) : !device_used();
 }
 static const char *menuval_tour_boot(void) { return tour_at_boot() ? "ON" : "OFF"; }
@@ -3632,7 +3888,15 @@ static void menusel_toggle_tour_boot(void)
 }
 static void menusel_toggle_boot_scan(void)
 {
+#if SC_ON_PLATFORM
+
+    if (!s_boot_scan_enabled)  { s_boot_scan_enabled = true; s_boot_ask = false; }
+    else if (!s_boot_ask)      s_boot_ask = true;
+    else                       { s_boot_scan_enabled = false; s_boot_ask = false; }
+    scan_cfg_save();
+#else
     s_boot_scan_enabled = !s_boot_scan_enabled;
+#endif
     settings_save();
     render_ui_locked();
     ESP_LOGI(TAG, "MENU: boot_scan -> %s", s_boot_scan_enabled ? "on" : "off");
@@ -3678,7 +3942,7 @@ static const menu_row_t settings_rows[] = {
     { "Launch AP", NULL,              menusel_open_launch_ap,   menurow_lite_hidden },
     { "Auto AP",   menuval_auto_ap,   menusel_toggle_auto_ap,   menurow_lite_hidden },
 };
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
 
 static void menusel_open_launcher(void)
 {
@@ -3689,7 +3953,7 @@ static void menusel_open_launcher(void)
 static const menu_row_t device_rows[] = {
     { "Lights",  NULL, menusel_open_lights,  NULL },
     { "Credits", NULL, menusel_open_credits, NULL },
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
     { "Other firmware", NULL, menusel_open_launcher, NULL },
 #endif
 };
@@ -3734,12 +3998,29 @@ void sc_adv_tour_run_scan(void)
     s_regular_scan_override = true;
     s_tour_scan_quick = true;
     s_tour_resume = true;
+    g_ui_strip_h = 0;
     s_force_rescan = true;
 }
 
 void sc_adv_tour_open_basic(void)
 {
     s_ui_mode = UI_MODE_MAIN;
+}
+
+void sc_adv_tour_finished(void)
+{
+    sc_adv_close();
+    s_menu_depth = 0;
+    s_ui_mode = UI_MODE_MAIN;
+}
+
+void sc_adv_set_theme(uint8_t id)
+{
+    if (id >= UI_THEME_COUNT) return;
+    s_theme_mode = (ui_theme_mode_t)id;
+    display_theme_set(s_theme_mode);
+    settings_save();
+    ESP_LOGI(TAG, "theme -> %s", display_theme_name(s_theme_mode));
 }
 
 const char *sc_adv_boot_scan_label(void)  { return menuval_boot_scan(); }
@@ -3941,6 +4222,9 @@ static void reorder_threat_first_ble(ble_device_t *d, uint16_t n)
 }
 
 static const char *s_stage_subj[2];
+static unsigned s_walk_wifi, s_walk_ble;
+static unsigned s_dig_nets, s_dig_ble;
+static bool s_screensaver;
 
 static void enter_scan_stage(const char *subject)
 {
@@ -3948,7 +4232,7 @@ static void enter_scan_stage(const char *subject)
     s_ui_mode = UI_MODE_SCANNING;
     s_stage_subj[0] = subject;
     s_stage_subj[1] = strcmp(subject, "BLUETOOTH") == 0 ? "BLE MESH" : NULL;
-    display_scan_stage_static(subject);
+    if (!s_screensaver) display_scan_stage_static(subject);
     led_reassert();
     xSemaphoreGive(s_state_mutex);
 }
@@ -4100,7 +4384,7 @@ static void learn_finish(const char *reason, bool cancelled)
 {
     if (!s_learn.active) return;
     if (cancelled) env_learn_cancel();
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
 
     if (cancelled && wsc5_survey_open()) {
         wsc5_survey_scan_done(NULL, 0, s_capture_scan_idx);
@@ -4182,7 +4466,7 @@ static void do_scan(void)
     TickType_t stage_start = 0, stage_elapsed = 0;
     bool adv  = (s_advisor_mode == ADVISOR_MODE_ADV);
 
-    bool deep = adv && !s_regular_scan_override;
+    bool deep = (adv || (s_scan_mask & SM_DEEP)) && !s_regular_scan_override;
     s_regular_scan_override = false;
 
     static bool s_boot_scan_done = false;
@@ -4194,15 +4478,26 @@ static void do_scan(void)
     memset(&ble_tmp,   0, sizeof(ble_tmp));
 
     ESP_LOGI(TAG, "SPLASH: SCANNING_WIFI");
-    enter_scan_stage("WiFi");
+    enter_scan_stage((s_scan_mask & SM_WIFI) || s_tour_scan_quick ? "WiFi" : "BLUETOOTH");
     led_apply(128, 0, 128, 8);
     stage_start = xTaskGetTickCount();
 
     bool quick = s_tour_scan_quick;
     s_tour_scan_quick = false;
 
-    esp_err_t wifi_err;
-    if (quick) {
+    uint8_t want = quick ? SM_LOCAL : (s_scan_mask & SM_LOCAL);
+#if SC_ON_PLATFORM
+    if (!want && !wsc5_survey_open()) want = SM_LOCAL;
+#else
+    if (!want) want = SM_LOCAL;
+#endif
+    const bool do_wifi = want & SM_WIFI, do_ble = want & SM_BLE;
+    ESP_LOGI(TAG, "SCAN: %s%s%s", do_wifi ? "wifi " : "", do_ble ? "ble " : "", deep ? "deep" : "");
+
+    esp_err_t wifi_err = ESP_OK;
+    if (!do_wifi) {
+        results.count = 0;
+    } else if (quick) {
         wifi_scan_opts_t qo = {
             .show_hidden  = true,
             .passive      = false,
@@ -4238,7 +4533,8 @@ static void do_scan(void)
     anqp_analyzer_begin_scan();
     probe_frame_ring_begin_scan();
     s_capture_scan_idx++;
-    wifi_sniffer_run(&results, SNIFF_DWELL_MS, adv);
+    if (do_wifi) wifi_sniffer_run(&results, SNIFF_DWELL_MS, adv);
+    else         wifi_sniffer_forget();
 
     for (uint16_t i = 0; i < results.count; i++) {
         probe_req_log_add_beacon_ssid(results.entries[i].ssid);
@@ -4279,12 +4575,12 @@ static void do_scan(void)
 
     analyzer_run(&results, NULL, scores_tmp, &score_count);
     stage_elapsed = xTaskGetTickCount() - stage_start;
-    if (pdTICKS_TO_MS(stage_elapsed) < WIFI_STAGE_MS) {
+    if (do_wifi && pdTICKS_TO_MS(stage_elapsed) < WIFI_STAGE_MS) {
         vTaskDelay(pdMS_TO_TICKS(WIFI_STAGE_MS - pdTICKS_TO_MS(stage_elapsed)));
     }
 
     ESP_LOGI(TAG, "SPLASH: SCANNING_BLE");
-    enter_scan_stage("BLUETOOTH");
+    if (do_ble) enter_scan_stage("BLUETOOTH");
     {
         size_t free8     = heap_caps_get_free_size(MALLOC_CAP_8BIT);
         size_t largest8  = heap_caps_get_largest_free_block(MALLOC_CAP_8BIT);
@@ -4305,9 +4601,9 @@ static void do_scan(void)
     uint32_t ble_ms = quick ? TOUR_SCAN_BLE_MS
                     : deep  ? BLE_ADV_SCAN_MS
                             : (boot_scan ? BLE_SCAN_MS : BLE_SNAPSHOT_SCAN_MS);
-    ble_scan_run_ex(&ble_tmp, ble_ms, deep, deep);
+    if (do_ble) ble_scan_run_ex(&ble_tmp, ble_ms, deep, deep);
     stage_elapsed = xTaskGetTickCount() - stage_start;
-    if (pdTICKS_TO_MS(stage_elapsed) < BLE_STAGE_MS) {
+    if (do_ble && pdTICKS_TO_MS(stage_elapsed) < BLE_STAGE_MS) {
         vTaskDelay(pdMS_TO_TICKS(BLE_STAGE_MS - pdTICKS_TO_MS(stage_elapsed)));
     }
 
@@ -4498,6 +4794,7 @@ static void do_scan(void)
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
     s_ui_mode = UI_MODE_SCANNING;
     s_anim_dig = true;
+    s_dig_nets = score_count; s_dig_ble = ble_tmp.count;
     display_advisor_scoring_results(score_count, ble_tmp.count);
     xSemaphoreGive(s_state_mutex);
     vTaskDelay(pdMS_TO_TICKS(SCORE_STAGE_MS));
@@ -4535,7 +4832,7 @@ static void do_scan(void)
              (unsigned)(ble_tmp.count - ble_suppressed), ble_tmp.count);
 
     log_full_scan_dump(scores_tmp, score_count, &ble_tmp);
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
 
     {
         env_run_t run;
@@ -4606,10 +4903,10 @@ static void do_scan(void)
 
         s_tour_resume = false;
         ui_activity_switch(NULL, NULL);
-        sc_tour_next_step();
+        sc_tour_scan_done();
         s_ui_mode = UI_MODE_ADV;
         render_ui_locked();
-        ESP_LOGI(TAG, "walkthrough resumed on the next card");
+        ESP_LOGI(TAG, "walkthrough resumed after its scan");
     } else {
         ui_activity_switch(&env_summary_activity, NULL);
     }
@@ -4955,6 +5252,8 @@ static void log_full_scan_dump(const ap_score_t *scores, uint16_t score_count,
     ESP_LOGI(DUMP_TAG, "=================== END SCAN DUMP =====================");
 }
 
+static void render_sleep_locked(bool force);
+
 static void scan_anim_task(void *arg)
 {
     const int step = 6;
@@ -4972,7 +5271,34 @@ static void scan_anim_task(void *arg)
         vTaskDelay(pdMS_TO_TICKS(80));
         if (!s_state_mutex) continue;
         xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-        if ((s_ui_mode == UI_MODE_SCANNING && s_anim_dig) ||
+        {
+
+            static int64_t last_us; static int last_min = -1;
+            int64_t now = esp_timer_get_time();
+            if (now - last_us >= 1000000) {
+                last_us = now;
+                time_t t = time(NULL); struct tm tm; localtime_r(&t, &tm);
+#if SC_PLATFORM_CYD
+                {
+                    sc_gps_fix_t f; sc_gps_get(&f);
+                    capture_set_position(f.valid && f.age_ms < 5000, f.lat_e7, f.lon_e7);
+                    int bp = sc_batt_percent();
+                    static int last_bp = -2;
+                    display_set_battery(bp);
+                    if (bp != last_bp && !s_screensaver && s_ui_mode != UI_MODE_SCANNING && s_ui_mode != UI_MODE_WALK)
+                        display_title_clock();
+                    last_bp = bp;
+                }
+#endif
+                if (s_screensaver) render_sleep_locked(false);
+                else if (tm.tm_min != last_min && s_ui_mode != UI_MODE_SCANNING && s_ui_mode != UI_MODE_WALK)
+                    display_title_clock();
+                last_min = tm.tm_min;
+            }
+        }
+        if (s_screensaver) {
+
+        } else if ((s_ui_mode == UI_MODE_SCANNING && s_anim_dig) ||
             s_ui_mode == UI_MODE_PUP_DIG) {
 
             display_score_dig_frame(dig_frame);
@@ -5162,7 +5488,9 @@ static void walk_render(void *ctx)
     w->drawn_any  = true;
 
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    if (s_ui_mode == UI_MODE_WALK)
+    s_walk_wifi = w->cur.wifi_unique_bssid;
+    s_walk_ble  = w->cur.ble_unique_devices;
+    if (s_ui_mode == UI_MODE_WALK && !s_screensaver)
         display_walk_screen(virtual_pup_name(), w->cur.duration_sec,
                             w->cur.wifi_unique_bssid, w->cur.ble_unique_devices, false);
     xSemaphoreGive(s_state_mutex);
@@ -5252,7 +5580,7 @@ static void scan_task_run(bool walk)
 static void scan_task(void *arg)
 {
 
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
 
     if (wsc5_survey_final_stage() && wsc5_survey_action() != SC_SURVEY_ACT_REPORT) {
 
@@ -5267,8 +5595,8 @@ static void scan_task(void *arg)
             if (s_state_mutex) xSemaphoreGive(s_state_mutex);
             ESP_LOGW(TAG, "survey: radios back, Learn env (%s)", pr->label);
         } else {
-            s_advisor_mode = ADVISOR_MODE_ADV;
-            ESP_LOGW(TAG, "survey: radios back, Adv scan");
+            s_regular_scan_override = !(s_scan_mask & SM_DEEP);
+            ESP_LOGW(TAG, "survey: radios back, scanning here");
         }
         scan_task_run(false);
         if (!s_learn.active && wsc5_survey_open()) {
@@ -5295,8 +5623,7 @@ static void scan_task(void *arg)
     } else
 #endif
     if (tour_at_boot() && SC_HAS_TOUCH && SC_ADV_UI_ENABLED) {
-
-        if (s_tour_at_boot < 0) { s_tour_at_boot = 0; settings_save(); }
+        if (s_tour_at_boot < 0) { s_tour_at_boot = 2; settings_save(); }
         ESP_LOGI(TAG, "walkthrough at boot: no scan until it asks for one");
         if (s_state_mutex) {
             xSemaphoreTake(s_state_mutex, portMAX_DELAY);
@@ -5313,8 +5640,18 @@ static void scan_task(void *arg)
             render_ui_locked();
             xSemaphoreGive(s_state_mutex);
         }
+#if SC_ON_PLATFORM
+    } else if (s_boot_scan_enabled && (s_boot_ask || (s_scan_mask & SM_RADIOS))) {
+
+        if (s_state_mutex) {
+            xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+            scan_pick_open();
+            xSemaphoreGive(s_state_mutex);
+        }
+        ESP_LOGI(TAG, "boot scan: asking which");
+#endif
     } else if (s_boot_scan_enabled) {
-        s_regular_scan_override = true;
+        s_regular_scan_override = !(s_scan_mask & SM_DEEP);
         scan_task_run(false);
     } else {
 
@@ -5663,7 +6000,6 @@ bool sc_input_inject(sc_button_t ev)
     return was_clear;
 }
 
-static bool s_screensaver;
 static bool screensaver_eligible(void)
 {
 
@@ -5671,8 +6007,6 @@ static bool screensaver_eligible(void)
     if (sc_tour_showing()) return false;
 
     switch (s_ui_mode) {
-    case UI_MODE_SCANNING:
-    case UI_MODE_WALK:
     case UI_MODE_DOWNLOAD_ACTIVE:
         return false;
     default:
@@ -5695,27 +6029,93 @@ void sc_adv_toggle_sleep(void)
     ESP_LOGI(TAG, "sleep screen -> %s", s_sleep_enabled ? "on" : "off");
 }
 
+static const struct { const char *name, *posix; } k_tz[] = {
+    { "US East",    "EST5EDT,M3.2.0,M11.1.0" }, { "US Central", "CST6CDT,M3.2.0,M11.1.0" },
+    { "US Mountain","MST7MDT,M3.2.0,M11.1.0" }, { "US Pacific", "PST8PDT,M3.2.0,M11.1.0" },
+    { "UTC",        "UTC0" },                   { "UK",         "GMT0BST,M3.5.0/1,M10.5.0" },
+    { "C. Europe",  "CET-1CEST,M3.5.0,M10.5.0/3" },
+};
+#define TZ_N (sizeof(k_tz) / sizeof(k_tz[0]))
+static uint8_t s_tz;
+
+static void tz_apply(void) { setenv("TZ", k_tz[s_tz].posix, 1); tzset(); }
+const char *sc_adv_tz_label(void) { return k_tz[s_tz].name; }
+void sc_adv_cycle_tz(void)
+{
+    s_tz = (uint8_t)((s_tz + 1) % TZ_N);
+    tz_apply();
+    nvs_handle_t h;
+    if (sc_nvs_open("sccfg", NVS_READWRITE, &h) == ESP_OK) {
+        nvs_set_u8(h, "tz", s_tz); nvs_commit(h); nvs_close(h);
+    }
+    ESP_LOGI(TAG, "time zone -> %s", k_tz[s_tz].name);
+}
+
 static void sleep_setting_load(void)
 {
+    scan_cfg_load();
+    {
+        nvs_handle_t th; uint8_t v = 0;
+        if (sc_nvs_open("sccfg", NVS_READONLY, &th) == ESP_OK) {
+            if (nvs_get_u8(th, "tz", &v) == ESP_OK && v < TZ_N) s_tz = v;
+            nvs_close(th);
+        }
+        tz_apply();
+    }
     nvs_handle_t h;
     if (sc_nvs_open("sccfg", NVS_READONLY, &h) != ESP_OK) return;
     uint8_t v = 0;
     if (nvs_get_u8(h, "sleep", &v) == ESP_OK) s_sleep_enabled = (v != 0);
     nvs_close(h);
 }
+
+static void render_sleep_locked(bool force)
+{
+    static char sig[96];
+    char l1[24] = "", l2[32] = "", l3[32] = "", now[160];
+    const char *clk = display_clock_text();
+    if (s_ui_mode == UI_MODE_SCANNING && s_anim_dig) {
+        snprintf(l1, sizeof(l1), "DIGGING INTO RESULTS");
+        snprintf(l2, sizeof(l2), "WiFi %u  BLE %u", s_dig_nets, s_dig_ble);
+    } else if (s_ui_mode == UI_MODE_SCANNING) {
+        snprintf(l1, sizeof(l1), "SNIFFING %s", s_stage_subj[0] ? s_stage_subj[0] : "");
+        snprintf(l2, sizeof(l2), "WiFi %u  BLE %u", (unsigned)wifi_sniffer_bssid_count(), (unsigned)s_ble.count);
+    } else if (s_ui_mode == UI_MODE_LEARN_WAIT && s_learn.active) {
+        snprintf(l1, sizeof(l1), "LEARNING PLACE");
+        snprintf(l2, sizeof(l2), "Scan %u of %u, next in %us", (unsigned)s_learn.done,
+                 (unsigned)s_learn.want, (unsigned)s_learn.countdown);
+    } else if (s_ui_mode == UI_MODE_WALK) {
+        snprintf(l1, sizeof(l1), "WALKING");
+        snprintf(l2, sizeof(l2), "WiFi %u  BLE %u", s_walk_wifi, s_walk_ble);
+    }
+#if SC_PLATFORM_CYD
+    if (l1[0]) {
+        sc_gps_fix_t f; sc_gps_get(&f);
+        if (f.valid) snprintf(l3, sizeof(l3), "GPS %u sats", (unsigned)f.sats);
+    }
+#endif
+    snprintf(now, sizeof(now), "%s|%s|%s|%s", clk ? clk : "", l1, l2, l3);
+    if (!force && strncmp(now, sig, sizeof(sig) - 1) == 0) return;
+    strlcpy(sig, now, sizeof(sig));
+    display_sleep_screen(clk, l1, l2, l3);
+    led_reassert();
+}
+
 static void screensaver_enter(void)
 {
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
-    display_logo_frame(LOGO_HOLD_FRAME);
-    led_reassert();
+    render_sleep_locked(true);
     xSemaphoreGive(s_state_mutex);
     s_screensaver = true;
-    ESP_LOGI(TAG, "screensaver: logo (idle)");
+    ESP_LOGI(TAG, "screensaver: %s", s_ui_mode == UI_MODE_SCANNING || s_ui_mode == UI_MODE_WALK ? "time + scan counts" : "time + logo");
 }
 static void screensaver_wake(void)
 {
     s_screensaver = false;
     xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+    display_glass_release();
+    if (s_ui_mode == UI_MODE_SCANNING && s_anim_dig) display_advisor_scoring_results(s_dig_nets, s_dig_ble);
+    else if (s_ui_mode == UI_MODE_SCANNING) display_scan_stage_static(s_stage_subj[0] ? s_stage_subj[0] : "WiFi");
     render_ui_locked();
     xSemaphoreGive(s_state_mutex);
     ESP_LOGI(TAG, "screensaver: wake");
@@ -5875,10 +6275,14 @@ static void button_task(void *arg)
                 ESP_LOGI(TAG, "ENV_SUMMARY: two -> PUP");
             } else if (ev == BTN_EVENT_LONG) {
                 ui_activity_switch(NULL, NULL);
+#if SC_ON_PLATFORM
+                scan_pick_open();
+#else
                 s_force_rescan = true;
                 s_ui_mode = UI_MODE_SCANNING;
                 display_scan_stage_static("WiFi");
                 led_apply(128, 0, 128, 8);
+#endif
                 ESP_LOGI(TAG, "ENV_SUMMARY: hold -> rescan");
             }
 
@@ -6047,20 +6451,22 @@ static void button_task(void *arg)
                 } else if (s_main_sel == 3) {
                     ui_activity_switch(NULL, NULL);
                     s_learn_sel = 0;
-#if SC_BUILD_WSC5
-                    s_learn_extra = false;
-#endif
+#if SC_ON_PLATFORM
+
+                    scan_pick_open();
+                    s_pick_learn = true;
+                    render_ui_locked();
+#else
                     s_ui_mode = UI_MODE_LEARN_CONFIRM;
                     render_ui_locked();
+#endif
                     ESP_LOGI(TAG, "MAIN: sel -> LEARN_CONFIRM");
                 } else if (s_main_sel == 4) {
                     data_view_open();
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
                 } else if (s_main_sel == 2) {
                     ui_activity_switch(NULL, NULL);
-                    s_pick_sel = 0;
-                    s_ui_mode = UI_MODE_SCAN_PICK;
-                    render_ui_locked();
+                    scan_pick_open();
                     ESP_LOGI(TAG, "MAIN: sel -> SCAN_PICK");
 #endif
                 } else {
@@ -6090,7 +6496,7 @@ static void button_task(void *arg)
             } else if (ev == BTN_EVENT_DOUBLE) {
                 if (s_learn_sel < LEARN_PRESET_COUNT) {
                     const learn_preset_t *pr = &s_learn_presets[s_learn_sel];
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
                     if (s_learn_extra) {
                         survey_handoff(pr->reposition ? SC_SURVEY_ACT_LEARN_WALK
                                                       : SC_SURVEY_ACT_LEARN_STAY);
@@ -6116,53 +6522,21 @@ static void button_task(void *arg)
                 ESP_LOGI(TAG, "LEARN_CONFIRM: hold -> MAIN");
             }
 
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
         } else if (s_ui_mode == UI_MODE_SCAN_PICK) {
 
-            if (s_pick_sel >= PICK_ROWS) s_pick_sel = 0;
             if (ev == BTN_EVENT_SINGLE) {
-                s_pick_sel = (uint8_t)((s_pick_sel + 1) % PICK_ROWS);
+                uint8_t k[16];
+                uint8_t n = s_pick_custom ? CU_ROWS : pick_rows(k);
+                s_pick_sel = (uint8_t)((s_pick_sel + 1) % n);
                 render_ui_locked();
-                ESP_LOGI(TAG, "SCAN_PICK: one -> row %u/%u", s_pick_sel, (unsigned)PICK_ROWS);
             } else if (ev == BTN_EVENT_DOUBLE) {
-                switch (s_pick_sel) {
-                case PICK_SCAN:
-                case PICK_ADV: {
-                    advisor_mode_t want = s_pick_sel == PICK_ADV ? ADVISOR_MODE_ADV : ADVISOR_MODE_LITE;
-                    if (s_advisor_mode != want) { s_advisor_mode = want; settings_save(); }
-                    if (s_pick_sel == PICK_ADV && s_pick_extra) {
-                        survey_handoff(SC_SURVEY_ACT_ADV);
-                        break;
-                    }
-                    s_force_rescan = true;
-                    s_ui_mode = UI_MODE_SCANNING;
-                    display_scan_stage_static("WiFi");
-                    led_apply(128, 0, 128, 8);
-                    ESP_LOGI(TAG, "SCAN_PICK: sel -> %s scan", s_pick_sel == PICK_ADV ? "adv" : "lite");
-                    break;
-                }
-                case PICK_LEARN:
-                    s_learn_extra = s_pick_extra;
-                    s_learn_sel = 0;
-                    s_ui_mode = UI_MODE_LEARN_CONFIRM;
-                    render_ui_locked();
-                    ESP_LOGI(TAG, "SCAN_PICK: sel -> LEARN_CONFIRM%s", s_learn_extra ? " (+radios)" : "");
-                    break;
-                case PICK_EXTRA:
-                    s_pick_extra = !s_pick_extra;
-                    render_ui_locked();
-                    ESP_LOGI(TAG, "SCAN_PICK: extra radios %s", s_pick_extra ? "on" : "off");
-                    break;
-                default:
-                    s_ui_mode = UI_MODE_MAIN;
-                    render_ui_locked();
-                    ESP_LOGI(TAG, "SCAN_PICK: sel -> MAIN");
-                    break;
-                }
+                scan_pick_select();
             } else if (ev == BTN_EVENT_LONG) {
-                s_ui_mode = UI_MODE_MAIN;
+                if (s_pick_custom) { s_pick_custom = false; s_pick_sel = 0; }
+                else { s_pick_learn = false; s_ui_mode = UI_MODE_MAIN; }
                 render_ui_locked();
-                ESP_LOGI(TAG, "SCAN_PICK: hold -> MAIN");
+                ESP_LOGI(TAG, "SCAN_PICK: hold -> back");
             }
 #endif
 
@@ -6218,7 +6592,7 @@ static void button_task(void *arg)
                     render_ui_locked();
                     ESP_LOGI(TAG, "RESULTS: sel -> PROBE_LOG");
                     break;
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
                 case RPANE_MESH:
                 case RPANE_RF: {
                     extern const sc_page_t *sc_adv_survey_section_page(int sec);
@@ -7272,6 +7646,31 @@ static void on_usb_cmd(const char *cmd, const char *args)
         else display_logo_frame(args ? atoi(args) : 0);
         display_flush();
         if (s_state_mutex) xSemaphoreGive(s_state_mutex);
+    } else if (strcmp(cmd, "sleep") == 0) {
+
+        if (args && strcmp(args, "now") == 0) { if (!s_screensaver) screensaver_enter(); }
+        else if (args && strcmp(args, "wake") == 0) { if (s_screensaver) screensaver_wake(); }
+        else {
+
+            bool want = !(args && strcmp(args, "off") == 0);
+            if (s_sleep_enabled != want) sc_adv_toggle_sleep();
+            if (!want && s_screensaver) screensaver_wake();
+        }
+        ESP_LOGI(TAG, "sleep: %s", args ? args : "on");
+    } else if (strcmp(cmd, "redact") == 0) {
+
+        bool on = !(args && strcmp(args, "off") == 0);
+        if (s_state_mutex) xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        redact_refresh_places();
+        display_set_redact(on, on ? redact_match : NULL);
+        if (s_ui_mode != UI_MODE_SCANNING && s_ui_mode != UI_MODE_WALK) render_ui_locked();
+        if (s_state_mutex) xSemaphoreGive(s_state_mutex);
+        ESP_LOGI(TAG, "redact %s", on ? "on" : "off");
+    } else if (strcmp(cmd, "shotz") == 0) {
+        extern void display_dump_fb_rle(void);
+        if (s_state_mutex) xSemaphoreTake(s_state_mutex, portMAX_DELAY);
+        display_dump_fb_rle();
+        if (s_state_mutex) xSemaphoreGive(s_state_mutex);
     } else if (strcmp(cmd, "shot") == 0) {
 
         extern void display_dump_fb(void);
@@ -7528,6 +7927,10 @@ void app_main(void)
     ESP_ERROR_CHECK(ret);
 
     sc_nvs_init();
+#if SC_PLATFORM_CYD
+    sc_gps_init();
+    sc_batt_init(8, 9);
+#endif
 
     ESP_ERROR_CHECK(esp_netif_init());
     ESP_ERROR_CHECK(esp_event_loop_create_default());
@@ -7640,7 +8043,7 @@ void app_main(void)
 
     boot_assert_led();
 
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
 
     const bool survey_back = wsc5_survey_boot_check() >= 0;
     if (survey_back) {

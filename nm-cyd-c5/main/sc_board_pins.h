@@ -15,9 +15,10 @@
 #define SC_PANEL_ST7789        1
 #define SC_PANEL_RGB_ORDER_RGB 1
 #define SC_PANEL_INVERT        0
-#define SC_PANEL_SWAP_XY       1
+
+#define SC_PANEL_SWAP_XY       0
 #define SC_PANEL_MIRROR_X      0
-#define SC_PANEL_MIRROR_Y      1
+#define SC_PANEL_MIRROR_Y      0
 #define SC_PANEL_GAP_X         0
 #define SC_PANEL_GAP_Y         0
 

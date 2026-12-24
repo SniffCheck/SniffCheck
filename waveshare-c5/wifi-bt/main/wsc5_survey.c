@@ -44,17 +44,23 @@ void wsc5_survey_ble_mesh(unsigned nodes, unsigned unprov, unsigned proxy)
 }
 static unsigned s_emitted;
 
-bool wsc5_survey_start_act(uint8_t action)
+bool wsc5_survey_start_sel(uint8_t action, bool sdr, bool zigbee)
 {
 
-    static const char *const stages[] = { "sdr", "ieee154", "sniffcheck" };
+    const char *stages[3]; int n = 0;
+    if (sdr)    stages[n++] = "sdr";
+    if (zigbee) stages[n++] = "ieee154";
+    if (n == 0) return false;
+    stages[n++] = "sniffcheck";
     env_status_t st; env_learn_status(&st);
-    if (sc_plat_survey_start_act(stages, 3, st.cur >= 0 ? st.label : "", action) != ESP_OK) return false;
-    ESP_LOGW(TAG, "survey (action %u): SDR -> 802.15.4 -> SniffCheck", action);
+    if (sc_plat_survey_start_act(stages, n, st.cur >= 0 ? st.label : "", action) != ESP_OK) return false;
+    ESP_LOGW(TAG, "survey (action %u): %s%s-> SniffCheck", action, sdr ? "SDR " : "", zigbee ? "802.15.4 " : "");
     sc_plat_switch_to(stages[0]);
     sc_plat_survey_close();
     return false;
 }
+
+bool wsc5_survey_start_act(uint8_t action) { return wsc5_survey_start_sel(action, true, true); }
 
 bool wsc5_survey_start(void) { return wsc5_survey_start_act(SC_SURVEY_ACT_REPORT); }
 

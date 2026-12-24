@@ -1,5 +1,6 @@
 
 #include "sc_adv_ui.h"
+#include "sc_tour.h"
 #include "display.h"
 
 #include "esp_heap_caps.h"
@@ -85,6 +86,14 @@ static bool text_advance(const sc_page_t *p)
 }
 
 bool sc_adv_active(void) { return s_active; }
+void sc_adv_close(void)  { s_active = false; }
+
+int sc_adv_levels_above(const sc_page_t *p)
+{
+    for (int i = (int)s_depth - 1; i >= 0; i--)
+        if (s_stack[i] == p) return (int)s_depth - 1 - i;
+    return -1;
+}
 
 static const sc_page_t *top(void)
 {
@@ -172,6 +181,7 @@ static bool pop_one(void)
 
 bool sc_adv_back(void)
 {
+    if (sc_tour_back()) return true;
     const sc_page_t *p = top();
 
     if (p && p->on_back && s_depth > 1 && p->on_back()) return true;
@@ -197,7 +207,7 @@ static void draw_header(const sc_page_t *p)
     display_draw_title(p->title, sc_adv_playback_id() ? "REPLAY" : NULL);
 }
 
-void sc_adv_render(void)
+static void render_page(void)
 {
     const sc_page_t *p = top();
     if (!p) return;
@@ -275,6 +285,18 @@ void sc_adv_render(void)
     display_draw_scrollbar(s_scroll, ROWS_VISIBLE, rows);
 }
 
+void sc_adv_render(void)
+{
+    g_ui_strip_h = sc_tour_strip_height();
+    const sc_page_t *p = top();
+    if (p && !p->render_custom && !p->paras && p->row_count) {
+        uint8_t rows = p->row_count();
+        if (rows && s_highlight < rows) scroll_to_highlight(rows);
+    }
+    render_page();
+    sc_tour_draw_strip();
+}
+
 static void scroll_to_highlight(uint8_t rows)
 {
     if (rows <= ROWS_VISIBLE) { s_scroll = 0; return; }
@@ -288,6 +310,7 @@ static void scroll_to_highlight(uint8_t rows)
 
 bool sc_adv_next(void)
 {
+    if (sc_tour_card_next()) return true;
     const sc_page_t *p = top();
     if (!p) return false;
 
@@ -350,6 +373,7 @@ void sc_adv_push_page(const sc_page_t *p) { push(p); }
 bool sc_adv_tap(int x, int y)
 {
     ESP_LOGI(TAG, "adv: tap at (%d,%d) depth=%u", x, y, s_depth);
+    if (sc_tour_strip_tap(x, y)) return true;
     const sc_page_t *p = top();
     if (!p) return false;
 

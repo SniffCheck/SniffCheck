@@ -1,5 +1,6 @@
 
 #include "sc_adv_ui.h"
+#include "sc_profile.h"
 #include "env_learn.h"
 #include "sc_motion.h"
 #include "sc_tour.h"
@@ -38,6 +39,8 @@ extern void sc_adv_tour_run_scan(void);
 extern void sc_adv_tour_open_basic(void);
 extern const char *sc_adv_sleep_label(void);
 extern void sc_adv_toggle_sleep(void);
+extern const char *sc_adv_tz_label(void);
+extern void sc_adv_cycle_tz(void);
 
 extern bool        sc_adv_mode_is_adv(void);
 extern const char *sc_adv_mode_label(void);
@@ -108,7 +111,31 @@ extern void    sc_adv_cycle_brightness(void);
 extern bool    sc_adv_led_enabled(void);
 extern void    sc_adv_toggle_led(void);
 
-static uint8_t theme_rows(void) { return 2; }
+extern void    sc_adv_set_theme(uint8_t id);
+
+static uint8_t pick_theme_rows(void) { return UI_THEME_COUNT; }
+static void pick_theme_text(uint8_t idx, char *buf, uint8_t len, uint16_t *colour)
+{
+    static const char *const nm[] = { "SniffCheck", "SniffCheck dark", "Midnight blue",
+                                      "High contrast", "High contrast dark" };
+    (void)colour;
+    snprintf(buf, len, "%s %s", (uint8_t)display_theme_get() == idx ? ">" : " ",
+             idx < sizeof(nm) / sizeof(nm[0]) ? nm[idx] : "?");
+}
+static const sc_page_t *pick_theme_tap(uint8_t idx)
+{
+    sc_adv_set_theme(idx);
+    sc_tour_did_it();
+    return NULL;
+}
+static const sc_page_t page_theme_pick = {
+    .title     = "THEME",
+    .row_count = pick_theme_rows,
+    .row_text  = pick_theme_text,
+    .on_row    = pick_theme_tap,
+};
+
+static uint8_t theme_rows(void) { return UI_THEME_COUNT > 1 ? 3 : 2; }
 
 static void theme_row_text(uint8_t idx, char *buf, uint8_t len, uint16_t *colour)
 {
@@ -122,19 +149,24 @@ static void theme_row_text(uint8_t idx, char *buf, uint8_t len, uint16_t *colour
                  sc_adv_led_enabled() ? "ON" : "OFF");
         *colour = sc_adv_led_enabled() ? UI_THEME_TITLE : UI_THEME_MUTED;
         break;
+    case 2:
+        snprintf(buf, len, "Theme      %s", display_theme_name(display_theme_get()));
+        break;
     default: break;
     }
 }
 
 static const sc_page_t *theme_tap(uint8_t idx)
 {
+    if (idx == 2) return &page_theme_pick;
     if (idx == 0) sc_adv_cycle_brightness();
     else          sc_adv_toggle_led();
+    sc_tour_did_it();
     return NULL;
 }
 
 static const sc_page_t page_theme = {
-    .title     = "THEME",
+    .title     = "LIGHTS",
     .row_count = theme_rows,
     .row_text  = theme_row_text,
     .on_row    = theme_tap,
@@ -292,7 +324,10 @@ static void wifi_detail_render(uint8_t page)
         return;
     }
 
+    const int strip = g_ui_strip_h;
+    if (page == 0) g_ui_strip_h += CANARY_BTN_H;
     display_details_wifi_adv(a, &vr, d.ble, page);
+    g_ui_strip_h = strip;
 
     if (page == 0) {
         const int by = UI_WIN_Y + UI_WIN_H - CANARY_BTN_H;
@@ -2509,7 +2544,7 @@ static const sc_page_t page_canary_pick = {
     .on_row    = canary_pick_tap,
 };
 
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
 #include "wsc5_survey.h"
 #include <stdarg.h>
 #include "esp_attr.h"
@@ -2719,12 +2754,12 @@ static const char *const TOOLS_ROWS[] = {
     "Walkthrough",
     "Channels", "Trackers", "Drones", "Self-test",
     "All data views",
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
     "Full survey", "Survey report",
 #endif
     "Canary",
 };
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
 #define TOOLS_SURVEY  6
 #define TOOLS_REPORT  7
 #define TOOLS_CANARY  8
@@ -2754,7 +2789,7 @@ static const sc_page_t *tools_tap(uint8_t idx)
     case 5: return &page_tabs;
 
     case TOOLS_CANARY: return &page_canary;
-#if SC_BUILD_WSC5
+#if SC_ON_PLATFORM
     case TOOLS_SURVEY: return &page_survey;
     case TOOLS_REPORT: return &page_survey_report;
 #endif
@@ -2771,7 +2806,7 @@ static const sc_page_t page_tools = {
 
 static bool settings_adv_extras(void) { return sc_adv_mode_is_adv(); }
 
-#define SET_FIXED_ROWS  9
+#define SET_FIXED_ROWS  10
 
 static uint8_t settings_rows_n(void)
 {
@@ -2817,9 +2852,12 @@ static void settings_row_text(uint8_t idx, char *buf, uint8_t len, uint16_t *col
         *colour = UI_THEME_MUTED;
         break;
     case 9:
-        snprintf(buf, len, "Auto AP     %s", sc_adv_auto_ap_label());
+        snprintf(buf, len, "Time zone   %s", sc_adv_tz_label());
         break;
     case 10:
+        snprintf(buf, len, "Auto AP     %s", sc_adv_auto_ap_label());
+        break;
+    case 11:
 
         snprintf(buf, len, "Launch AP");
         *colour = COLOR_OK;
@@ -2843,8 +2881,9 @@ static const sc_page_t *settings_tap(uint8_t idx)
     case 6: sc_adv_toggle_sleep();     return NULL;
     case 7: sc_adv_toggle_tour_boot(); return NULL;
     case 8: sc_adv_open_credits();     return NULL;
-    case 9: sc_adv_toggle_auto_ap();   return NULL;
-    case 10: sc_adv_open_launch_ap();  return NULL;
+    case 9: sc_adv_cycle_tz();         return NULL;
+    case 10: sc_adv_toggle_auto_ap();  return NULL;
+    case 11: sc_adv_open_launch_ap();  return NULL;
     default: return NULL;
     }
 }
@@ -3070,6 +3109,7 @@ const sc_page_t *sc_adv_tour_open(uint8_t what)
     case 17: return ble_tap(0);
 
     case 18: return &page_canary;
+    case 19: return &page_theme_pick;
     default: return NULL;
     }
 }

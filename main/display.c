@@ -54,6 +54,7 @@
 #include "freertos/task.h"
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 static void flow_reset(void);
 
@@ -82,6 +83,56 @@ static void flow_reset(void);
 #define BL_ACTIVE_LOW SC_LCD_BL_ACTIVE_LOW
 
 static const char *TAG = "sc_display";
+
+static bool   s_redact;
+static size_t (*s_redact_fn)(const char *p);
+void display_set_redact(bool on, size_t (*fn)(const char *p)) { s_redact = on; s_redact_fn = fn; }
+bool display_redact_on(void) { return s_redact; }
+
+static bool rd_hex(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+static bool rd_dig(char c) { return c >= '0' && c <= '9'; }
+
+static void redact_mask(const char *s, uint8_t *m, size_t n)
+{
+    memset(m, 0, n);
+    if (!s_redact) return;
+
+    size_t lead = 0;
+    if (n >= 3 && (s[0] == ':' || (rd_hex(s[0]) && rd_hex(s[1]) && s[2] == ':'))) {
+        while (lead < n && (rd_hex(s[lead]) || s[lead] == ':')) lead++;
+
+        if (s[0] != ':' && s[lead - 1] != ':' && lead <= 5) lead = 0;
+        if (s[0] == ':' && lead < 3) lead = 0;
+        memset(m, 1, lead);
+    }
+    for (size_t i = lead; i < n; ) {
+        size_t k = 0;
+        bool sep2 = s[i + 1] && (s[i + 2] == ':' || s[i + 2] == '-');
+        if (rd_hex(s[i]) && rd_hex(s[i + 1]) && sep2 && rd_hex(s[i + 3]) && rd_hex(s[i + 4]) &&
+            s[i + 5] == s[i + 2] && rd_hex(s[i + 6])) {
+
+            while (i + k < n && (rd_hex(s[i + k]) || s[i + k] == ':' || s[i + k] == '-')) k++;
+        } else if (rd_hex(s[i]) && (i == 0 || !rd_hex(s[i - 1]))) {
+
+            size_t j = i;
+            while (rd_hex(s[j])) j++;
+            if (j - i >= 8) k = j - i;
+        }
+        if (k) {
+        } else if ((rd_dig(s[i]) || (s[i] == '-' && rd_dig(s[i + 1]))) && (i == 0 || !rd_dig(s[i - 1]))) {
+            size_t j = i + (s[i] == '-'), d = 0, f = 0;
+            while (rd_dig(s[j])) { j++; d++; }
+            if (d && s[j] == '.') { j++; while (rd_dig(s[j])) { j++; f++; } }
+            if (f >= 4) k = j - i;
+        }
+        if (!k && s_redact_fn) k = s_redact_fn(s + i);
+        if (k) { if (i + k > n) k = n - i; memset(m + i, 1, k); i += k; }
+        else i++;
+    }
+}
+
+static volatile bool s_glass_hold;
+void display_glass_release(void) { s_glass_hold = false; }
 static esp_lcd_panel_handle_t s_panel;
 
 #if SC_PANEL_BL_VIA_BOARD
@@ -275,6 +326,38 @@ static inline void sc_blit_phys(int x0, int y0, int x1, int y1, const uint16_t *
 static EXT_RAM_BSS_ATTR __attribute__((aligned(64)))
     uint16_t s_fb[PANEL_W * PANEL_H];
 
+void display_dump_fb_rle(void)
+{
+    static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    const size_t npx = (size_t)PANEL_W * PANEL_H;
+    uint8_t *rle = heap_caps_malloc(npx * 3 + 4, MALLOC_CAP_SPIRAM);
+    if (!rle) { printf("SHOT ERR\n"); return; }
+    size_t n = 0;
+    for (size_t i = 0; i < npx; ) {
+        uint16_t v = s_fb[i];
+        size_t r = 1;
+        while (i + r < npx && r < 255 && s_fb[i + r] == v) r++;
+        const uint8_t *b = (const uint8_t *)&s_fb[i];
+        rle[n++] = (uint8_t)r; rle[n++] = b[0]; rle[n++] = b[1];
+        i += r;
+    }
+    printf("SHOTZ %d %d %u\n", PANEL_W, PANEL_H, (unsigned)n);
+    static char out[1024 + 2];
+    size_t k = 0;
+    for (size_t i = 0; i < n; i += 3) {
+        uint32_t v = (uint32_t)rle[i] << 16 | (i + 1 < n ? (uint32_t)rle[i + 1] << 8 : 0) | (i + 2 < n ? rle[i + 2] : 0);
+        out[k++] = b64[(v >> 18) & 63];
+        out[k++] = b64[(v >> 12) & 63];
+        out[k++] = i + 1 < n ? b64[(v >> 6) & 63] : '=';
+        out[k++] = i + 2 < n ? b64[v & 63] : '=';
+        if (k >= 1024) { out[k++] = '\n'; fwrite(out, 1, k, stdout); k = 0; }
+    }
+    if (k) { out[k++] = '\n'; fwrite(out, 1, k, stdout); }
+    printf("SHOT END\n");
+    fflush(stdout);
+    heap_caps_free(rle);
+}
+
 void display_dump_fb(void)
 {
     static const char b64[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -326,6 +409,7 @@ static void fb_mark(int y0, int y1)
 
 static void fb_flush(void)
 {
+    if (s_glass_hold) return;
     display_bus_lock();
 
     int y0 = s_dirty_y0, y1 = s_dirty_y1;
@@ -465,9 +549,87 @@ static const uint16_t s_theme_dark[UIT_COUNT] = {
     [UIT_NUM]       = RGB565BE(0x6D, 0xB3, 0xF2),
 };
 
+static const uint16_t s_theme_midnight[UIT_COUNT] = {
+    [UIT_PAGE]      = RGB565BE(0x00, 0x00, 0x00),
+    [UIT_BG]        = RGB565BE(0x0a, 0x14, 0x28),
+    [UIT_PANEL_ALT] = RGB565BE(0x1a, 0x2c, 0x50),
+    [UIT_LINE]      = RGB565BE(0x2a, 0x4a, 0x7a),
+    [UIT_INK]       = RGB565BE(0xcf, 0xe0, 0xff),
+    [UIT_MUTED]     = RGB565BE(0x8a, 0xa6, 0xd0),
+    [UIT_ACCENT]    = RGB565BE(0x4a, 0x90, 0xff),
+    [UIT_ACCENT2]   = RGB565BE(0x7d, 0xb4, 0xff),
+    [UIT_SHADOW]    = RGB565BE(0x04, 0x07, 0x0f),
+    [UIT_DEAD]      = RGB565BE(0x4a, 0x65, 0x90),
+    [UIT_TITLE]     = RGB565BE(0xcf, 0xe0, 0xff),
+    [UIT_DIVIDER]   = RGB565BE(0x2a, 0x4a, 0x7a),
+    [UIT_WIFI]      = RGB565BE(0x4a, 0x90, 0xff),
+    [UIT_BLE]       = RGB565BE(0x9a, 0x8c, 0xff),
+    [UIT_TRACK]     = RGB565BE(0xff, 0xb2, 0x6b),
+    [UIT_DRONE]     = RGB565BE(0xff, 0x6b, 0x9a),
+    [UIT_SAFE]      = RGB565BE(0x5e, 0xc9, 0x8a),
+    [UIT_OK]        = RGB565BE(0xff, 0xd1, 0x66),
+    [UIT_CAUTION]   = RGB565BE(0xff, 0xb2, 0x6b),
+    [UIT_AVOID]     = RGB565BE(0xff, 0x6b, 0x6b),
+    [UIT_ONACC]     = RGB565BE(0x04, 0x12, 0x2a),
+    [UIT_NUM]       = RGB565BE(0x7d, 0xb4, 0xff),
+};
+
+static const uint16_t s_theme_contrast[UIT_COUNT] = {
+    [UIT_PAGE]      = RGB565BE(0x00, 0x00, 0x00),
+    [UIT_BG]        = RGB565BE(0xff, 0xff, 0xff),
+    [UIT_PANEL_ALT] = RGB565BE(0xe4, 0xe4, 0xe4),
+    [UIT_LINE]      = RGB565BE(0x00, 0x00, 0x00),
+    [UIT_INK]       = RGB565BE(0x00, 0x00, 0x00),
+    [UIT_MUTED]     = RGB565BE(0x30, 0x30, 0x30),
+    [UIT_ACCENT]    = RGB565BE(0x00, 0x33, 0xa0),
+    [UIT_ACCENT2]   = RGB565BE(0x00, 0x33, 0xa0),
+    [UIT_SHADOW]    = RGB565BE(0x00, 0x00, 0x00),
+    [UIT_DEAD]      = RGB565BE(0x6a, 0x6a, 0x6a),
+    [UIT_TITLE]     = RGB565BE(0x00, 0x00, 0x00),
+    [UIT_DIVIDER]   = RGB565BE(0x00, 0x00, 0x00),
+    [UIT_WIFI]      = RGB565BE(0x00, 0x33, 0xa0),
+    [UIT_BLE]       = RGB565BE(0x5a, 0x1f, 0xb0),
+    [UIT_TRACK]     = RGB565BE(0x8a, 0x3c, 0x00),
+    [UIT_DRONE]     = RGB565BE(0xa0, 0x00, 0x6a),
+    [UIT_SAFE]      = RGB565BE(0x00, 0x6b, 0x2d),
+    [UIT_OK]        = RGB565BE(0x7a, 0x52, 0x00),
+    [UIT_CAUTION]   = RGB565BE(0xa0, 0x3c, 0x00),
+    [UIT_AVOID]     = RGB565BE(0xb0, 0x00, 0x00),
+    [UIT_ONACC]     = RGB565BE(0xff, 0xff, 0xff),
+    [UIT_NUM]       = RGB565BE(0x00, 0x33, 0xa0),
+};
+
+static const uint16_t s_theme_contrast_dark[UIT_COUNT] = {
+    [UIT_PAGE]      = RGB565BE(0x00, 0x00, 0x00),
+    [UIT_BG]        = RGB565BE(0x00, 0x00, 0x00),
+    [UIT_PANEL_ALT] = RGB565BE(0x1a, 0x1a, 0x1a),
+    [UIT_LINE]      = RGB565BE(0xff, 0xff, 0xff),
+    [UIT_INK]       = RGB565BE(0xff, 0xff, 0xff),
+    [UIT_MUTED]     = RGB565BE(0xd0, 0xd0, 0xd0),
+    [UIT_ACCENT]    = RGB565BE(0x00, 0xe5, 0xff),
+    [UIT_ACCENT2]   = RGB565BE(0x00, 0xb4, 0xcc),
+    [UIT_SHADOW]    = RGB565BE(0x00, 0x00, 0x00),
+    [UIT_DEAD]      = RGB565BE(0x70, 0x70, 0x70),
+    [UIT_TITLE]     = RGB565BE(0xff, 0xff, 0xff),
+    [UIT_DIVIDER]   = RGB565BE(0xcc, 0xcc, 0xcc),
+    [UIT_WIFI]      = RGB565BE(0x00, 0xe5, 0xff),
+    [UIT_BLE]       = RGB565BE(0xff, 0x7b, 0xff),
+    [UIT_TRACK]     = RGB565BE(0xff, 0xd4, 0x00),
+    [UIT_DRONE]     = RGB565BE(0xff, 0x3b, 0x30),
+    [UIT_SAFE]      = RGB565BE(0x00, 0xff, 0x6a),
+    [UIT_OK]        = RGB565BE(0xff, 0xd4, 0x00),
+    [UIT_CAUTION]   = RGB565BE(0xff, 0x95, 0x00),
+    [UIT_AVOID]     = RGB565BE(0xff, 0x3b, 0x30),
+    [UIT_ONACC]     = RGB565BE(0x00, 0x00, 0x00),
+    [UIT_NUM]       = RGB565BE(0x00, 0xe5, 0xff),
+};
+
 static const uint16_t *const s_themes[UI_THEME_MODES] = {
     [UI_THEME_LIGHT] = s_theme_light,
     [UI_THEME_DARK]  = s_theme_dark,
+    [UI_THEME_MIDNIGHT]      = s_theme_midnight,
+    [UI_THEME_CONTRAST]      = s_theme_contrast,
+    [UI_THEME_CONTRAST_DARK] = s_theme_contrast_dark,
 };
 
 #else
@@ -503,6 +665,7 @@ static const uint16_t *const s_themes[1] = { s_theme_light };
 #endif
 
 const uint16_t *g_ui_theme = s_theme_light;
+int g_ui_strip_h;
 static ui_theme_mode_t s_theme_mode = UI_THEME_LIGHT;
 
 void display_theme_set(ui_theme_mode_t mode)
@@ -516,7 +679,13 @@ ui_theme_mode_t display_theme_get(void) { return s_theme_mode; }
 
 const char *display_theme_name(ui_theme_mode_t mode)
 {
-    return (mode == UI_THEME_DARK) ? "Dark" : "Light";
+    switch (mode) {
+    case UI_THEME_DARK:          return "Dark";
+    case UI_THEME_MIDNIGHT:      return "Midnight";
+    case UI_THEME_CONTRAST:      return "Contrast";
+    case UI_THEME_CONTRAST_DARK: return "Contrast dk";
+    default:                     return "Light";
+    }
 }
 
 int display_fit_cols(char *buf, size_t buflen, int cols)
@@ -624,9 +793,47 @@ int display_draw_wrapped(int x, int y, const char *text,
     return y;
 }
 
+static bool s_title_on;
+static int  s_batt_pct = -1;
+void display_set_battery(int pct) { s_batt_pct = pct; }
+
+static int status_text(char *out, size_t n)
+{
+    const char *c = display_clock_text();
+    if (s_batt_pct >= 0 && c) return snprintf(out, n, "%d%% %s", s_batt_pct, c);
+    if (c) return snprintf(out, n, "%s", c);
+    if (s_batt_pct >= 0) return snprintf(out, n, "%d%%", s_batt_pct);
+    out[0] = 0; return 0;
+}
+
+const char *display_clock_text(void)
+{
+    static char buf[8];
+    time_t now = time(NULL);
+    struct tm tm;
+    localtime_r(&now, &tm);
+    if (tm.tm_year + 1900 < 2024) return NULL;
+    snprintf(buf, sizeof(buf), "%02d:%02d", tm.tm_hour, tm.tm_min);
+    return buf;
+}
+
+void display_title_clock(void)
+{
+#if SC_PANEL_LARGE
+    if (!s_title_on) return;
+    char t[16];
+    int len = status_text(t, sizeof(t));
+    if (len <= 0) return;
+    const int x = CARD_X + 1 + CARD_W - 2 - 2 - len * 6;
+    display_fill_rect(x - 2, TITLE_Y + 1, len * 6 + 3, TITLE_H - 2, UI_THEME_PANEL_ALT);
+    display_draw_string(x, TITLE_Y + 4, t, UI_THEME_MUTED, UI_THEME_PANEL_ALT, 1);
+#endif
+}
+
 void display_page_begin(void)
 {
     flow_reset();
+    s_title_on = false;
 #if SC_PANEL_LARGE
 
     display_clear(UI_THEME_PAGE);
@@ -654,6 +861,15 @@ void display_draw_title(const char *title, const char *badge)
     display_fill_rect(x, TITLE_Y + TITLE_H - 1, w, 1, UI_THEME_LINE);
 
     int right = x + w - 2;
+    s_title_on = false;
+    if (!badge || !badge[0]) {
+        char t[16];
+        int len = status_text(t, sizeof(t));
+        if (len > 0) {
+            s_title_on = true;
+            right -= len * 6 + 4;
+        }
+    }
     if (badge && badge[0]) {
         int bw = (int)strlen(badge) * 6;
         display_draw_string(right - bw, TITLE_Y + 4, badge,
@@ -668,6 +884,7 @@ void display_draw_title(const char *title, const char *badge)
         display_draw_string(x + 3, TITLE_Y + 4, fitted,
                             UI_THEME_INK, UI_THEME_PANEL_ALT, 1);
     }
+    display_title_clock();
 #else
 
     display_fill_rect(0, 0, DISPLAY_W, 18, UI_THEME_BG);
@@ -817,17 +1034,22 @@ void display_draw_string_fine(int px, int py, const char *str,
                               uint16_t fg, uint16_t bg, bool opaque)
 {
     if (!str) return;
+    uint8_t rm[96];
+    size_t rn = strlen(str); if (rn > sizeof(rm)) rn = sizeof(rm);
+    redact_mask(str, rm, rn);
+    size_t ri = 0;
 
-    for (; *str; str++) {
+    for (; *str; str++, ri++) {
         if (px + UI_FINE_CHAR_W > PANEL_W) break;
 
         unsigned char c = (unsigned char)*str;
+        const bool red = ri < rn && rm[ri];
         if (c < 0x20 || c > 0x7E) c = '?';
         const uint8_t *glyph = s_font5x7[c - 0x20];
 
         for (int col = 0; col < 6; col++) {
 
-            const uint8_t column = (col < 5) ? glyph[col] : 0;
+            const uint8_t column = red ? 0x7F : (col < 5) ? glyph[col] : 0;
 
             for (int row = 0; row < 8; row++) {
                 const bool on = (row < 7) && (column & (1 << row));
@@ -1070,6 +1292,7 @@ static void fill_raw(int x, int y, int w, int h, uint16_t color_be)
 void display_clear(uint16_t color_be)
 {
     flow_reset();
+    s_title_on = false;
     display_fill_rect(0, 0, DISPLAY_W, DISPLAY_H, color_be);
 }
 
@@ -1297,14 +1520,20 @@ void display_draw_string(int x, int y, const char *str,
     const int char_w = 5 * scale;
     const int char_h = 7 * scale;
     const int gap    = scale;
+    uint8_t rm[96];
+    size_t rn = strlen(str); if (rn > sizeof(rm)) rn = sizeof(rm);
+    redact_mask(str, rm, rn);
+    size_t ri = 0;
 
-    for (; *str; str++) {
+    for (; *str; str++, ri++) {
 
         if (x + char_w > DISPLAY_W) break;
 
         unsigned char c = (unsigned char)*str;
         if (c < 0x20 || c > 0x7E) c = '?';
         const uint8_t *glyph = s_font5x7[c - 0x20];
+        static const uint8_t solid[5] = { 0x7F, 0x7F, 0x7F, 0x7F, 0x7F };
+        if (ri < rn && rm[ri]) glyph = solid;
 
         for (int col = 0; col < 5; col++) {
             uint8_t column = glyph[col];
@@ -1461,6 +1690,73 @@ void display_logo_frame(int frame)
     display_clear(COLOR_NEARBLACK);
     display_draw_image_masked(x, y, SNIFFCHECK_LOGO_1_W, SNIFFCHECK_LOGO_1_H,
                               logo_px[i], logo_mask[i]);
+}
+
+static int sleep_line(int y, const char *text, int scale, uint16_t fg)
+{
+    const int maxw = DISPLAY_W - 8;
+    for (int sc = scale; sc >= 1; sc--) {
+        const int cols = maxw / (6 * sc);
+
+        bool ok = true;
+        for (const char *p = text; *p && ok; ) {
+            while (*p == ' ') p++;
+            const char *e = p; while (*e && *e != ' ') e++;
+            if (e - p > cols) ok = false;
+            p = e;
+        }
+        if (!ok && sc > 1) continue;
+        const char *p = text;
+        while (*p) {
+            while (*p == ' ') p++;
+            if (!*p) break;
+
+            const char *end = p, *q = p;
+            while (*q) {
+                const char *e = q; while (*e && *e != ' ') e++;
+                if (e - p > cols && end != p) break;
+                end = e;
+                if (e - p >= cols) break;
+                q = e; while (*q == ' ') q++;
+            }
+            char buf[48];
+            int n = (int)(end - p);
+            if (n > cols) n = cols;
+            if (n > (int)sizeof(buf) - 1) n = (int)sizeof(buf) - 1;
+            memcpy(buf, p, (size_t)n); buf[n] = 0;
+            display_draw_string((DISPLAY_W - n * 6 * sc) / 2, y, buf, fg, COLOR_NEARBLACK, sc);
+            y += 8 * sc + 4;
+            p += n;
+        }
+        return y + 2;
+    }
+    return y;
+}
+
+void display_sleep_screen(const char *clock, const char *l1, const char *l2, const char *l3)
+{
+    s_glass_hold = false;
+    display_clear(COLOR_NEARBLACK);
+    int x = (DISPLAY_W - SNIFFCHECK_LOGO_1_W) / 2;
+    bool busy = l1 && l1[0];
+    int y = busy ? DISPLAY_H / 8 : (DISPLAY_H - SNIFFCHECK_LOGO_1_H) / 2 - 16;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    display_draw_image_masked(x, y, SNIFFCHECK_LOGO_1_W, SNIFFCHECK_LOGO_1_H,
+                              sniffcheck_logo_10, sniffcheck_logo_10_mask);
+    y += SNIFFCHECK_LOGO_1_H + 8;
+    if (clock) {
+        int w = (int)strlen(clock) * 6 * 3;
+        display_draw_string((DISPLAY_W - w) / 2, y, clock, 0xFFFF, COLOR_NEARBLACK, 3);
+        y += 8 * 3 + 10;
+    }
+    const char *ln[3] = { l1, l2, l3 };
+    for (int i = 0; i < 3; i++) {
+        if (!ln[i] || !ln[i][0]) continue;
+        y = sleep_line(y, ln[i], i == 0 ? 2 : 1, i == 0 ? UI_THEME_ACCENT : UI_THEME_MUTED);
+    }
+    display_flush();
+    s_glass_hold = true;
 }
 
 void display_splash(void)

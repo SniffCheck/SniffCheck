@@ -477,6 +477,12 @@ static void sniffer_cb(void *buf, wifi_promiscuous_pkt_type_t type)
     }
 }
 
+void wifi_sniffer_forget(void)
+{
+    memset(s_db, 0, sizeof(s_db));
+    s_count = 0;
+}
+
 esp_err_t wifi_sniffer_run(const scan_results_t *results, uint32_t dwell_ms, bool capture_ctrl)
 {
     if (!results) return ESP_ERR_INVALID_ARG;

@@ -40,6 +40,8 @@ else()
         "${engine_dir}/analyzer.c"
         "${engine_dir}/infra_cluster.c"
         "${engine_dir}/wifi_mesh.c"
+        "${engine_dir}/sc_gps.c"
+        "${engine_dir}/sc_batt.c"
         "${engine_dir}/physical_device_cluster.c"
         "${engine_dir}/ble_scanner.c"
         "${engine_dir}/ble_advise.c"
@@ -133,6 +135,8 @@ else()
     )
 
     target_compile_definitions(${COMPONENT_LIB} PUBLIC SC_BUILD_WSC5=1)
+    get_filename_component(src_root "${engine_dir}/.." REALPATH)
+    target_compile_options(${COMPONENT_LIB} PRIVATE "-fmacro-prefix-map=${src_root}/=")
 
     set(VIEWER_GEN_DIR "${CMAKE_CURRENT_BINARY_DIR}/viewer_gen")
     set(VIEWER_SRC     "${engine_dir}/../tools/capture_viewer/index.html")

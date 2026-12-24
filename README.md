@@ -8,6 +8,26 @@ Bluetooth devices and trackers, Zigbee and Thread networks, and raw radio
 energy. It never transmits at anything it finds. There is no app or account,
 and nothing leaves the device.
 
+## See it
+
+| On the device | The first-run tour | On your phone |
+|:---:|:---:|:---:|
+| <a href="docs/media/device.mp4"><img src="docs/media/device.gif" width="250" alt="A scan, changing the theme, opening clusters, and launching the hotspot"></a> | <a href="docs/media/tour.mp4"><img src="docs/media/tour.gif" width="250" alt="The walkthrough: pick a theme, set it up, name the pup, run a first scan"></a> | <a href="docs/media/webapp.mp4"><img src="docs/media/webapp.gif" width="210" alt="The web app: dashboard, themes, Wi-Fi, Bluetooth, clusters, trackers and export"></a> |
+
+Click a clip for the full-quality video.
+
+**The device clips were recorded in privacy mode.** It covers personal details
+on the screen with solid blocks, so you can film or stream your device without
+doxing yourself. To use it, open a serial console on the board's USB port and
+type `redact on` (`redact off` to stop; it also turns off at a restart).
+
+- **Hidden:** network, device and place names, hardware addresses, coordinates,
+  and the hotspot's name, password and QR code.
+- **Still visible:** counts, signal strengths, and who made a device. Give your
+  footage a look before you post it.
+- **Not covered:** the web app and exported files. They show everything, which is
+  why the phone clip uses a made-up scan.
+
 ## Note from the author
 
 SniffCheck started as a quick way to do an RF check before connecting to Wi-Fi at places like coffee shops. It lived as a Python script on my Lenovo for months before I started thinking about putting it on a microcontroller.
@@ -21,17 +41,27 @@ Some parts of SniffCheck were built with help from friends and AI along the way.
 | Board | Folder | What it runs |
 |---|---|---|
 | Waveshare ESP32-C5 Touch LCD 2.8 | `waveshare-c5/` | **Firmware Modes**: SniffCheck (Wi-Fi + Bluetooth), Zigbee/Thread sniffer, SDR spectrum, and a launcher, on one board |
-| NM-CYD-C5 | `nm-cyd-c5/` | SniffCheck (Wi-Fi + Bluetooth), touch UI |
+| NM-CYD-C5 | `nm-cyd-c5/` | **Firmware Modes** as well, in portrait, with optional GPS and battery from the Biscuit mod |
 | LilyGO T-Display-S3 | `tdisplay-s3/` | Surveillance detector: follows devices across address changes and builds a timeline of the places you visit |
 
-### Waveshare ESP32-C5: Firmware Modes
+### Firmware Modes (both ESP32-C5 boards)
 
-The board opens to SniffCheck. **Scan** runs a Wi-Fi + Bluetooth scan.
-**Adv scan** and **Learn env** can also take the other radios: turn on
-**Extra radios** and the board hops to the SDR app, then to the Zigbee/Thread
-app, and back to SniffCheck by itself. The same sniffing screen shows
-throughout, and the results open in SniffCheck at the end.
+The board opens to SniffCheck. A new device starts with a short hands-on tour:
+it opens the real screens and has you pick a theme, set things up, name your pup
+and run a first scan. Skip it any time, or run it again from
+**Settings > Walkthrough**.
 
+Every scan asks what to listen to: the same as last time, everything
+(**Full RF scan**), Wi-Fi and Bluetooth, either one alone, or SDR and Zigbee.
+**Custom** picks radio by radio and saves up to three presets. When a scan needs
+the other radios, the board hops to the SDR app, then to the Zigbee/Thread app,
+and back to SniffCheck by itself, with the results together at the end.
+**Learn env** asks the same question.
+
+- **Themes**: SniffCheck, SniffCheck dark, Midnight blue, High contrast and High
+  contrast dark, under Settings > Device > Lights.
+- **On your phone**: Settings > Launch AP starts the device's own hotspot. Scan
+  the code, join, and open the page to search, export and see the charts.
 - **Mesh**: Wi-Fi mesh systems (EasyMesh / Multi-AP and 802.11s, or structural
   evidence such as hidden node links), Zigbee and Thread networks, and Bluetooth
   Mesh nodes. Each one shows the evidence behind its label.
@@ -42,7 +72,9 @@ throughout, and the results open in SniffCheck at the end.
 
 ## Flashing
 
-Each release carries one merged image per board, flashed at offset 0:
+Each release carries one merged image per board, flashed at offset 0. This
+replaces everything on the board, including saved settings, your pup and learned
+places:
 
 ```
 esptool.py --chip esp32c5 --port /dev/ttyACM0 write_flash 0x0 sniffcheck-waveshare-c5.bin
@@ -61,10 +93,13 @@ cd nm-cyd-c5
 idf.py --preview build
 ```
 
-The ESP32-C5 projects need `--preview`. On the Waveshare board, the four apps
-(`launcher`, `wifi-bt`, `zigbee-thread`, `sdr`) build separately and share the
-partition table in `waveshare-c5/partitions.csv`. `waveshare-c5/tools/flash_platform.sh`
-flashes them into their slots.
+The ESP32-C5 projects need `--preview`. On both C5 boards the four apps build
+separately and share the partition table in `waveshare-c5/partitions.csv`.
+`waveshare-c5/tools/flash_platform.sh` flashes them into their slots.
+
+- **Waveshare**: `launcher`, `wifi-bt`, `zigbee-thread` and `sdr`, all in `waveshare-c5/`.
+- **NM-CYD-C5**: `nm-cyd-c5/` is the Wi-Fi + Bluetooth app. Build the other three from
+  `waveshare-c5/` with `SC_PLAT_BOARD=cyd` set, each in its own build folder.
 
 ## What it will not do
 

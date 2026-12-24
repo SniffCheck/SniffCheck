@@ -25,6 +25,10 @@ static uint8_t s_len;
 static bool    s_reveal;
 static bool    s_committed;
 
+static void  (*s_text_cb)(const char *);
+static const char *s_text_title;
+static uint8_t     s_text_max;
+
 #define KP_PAGE()   (sc_adv_page_index() & 3)
 
 #define KP_FIELD_H   12
@@ -54,17 +58,17 @@ static void kp_render(uint8_t page)
     (void)page;
     display_page_begin();
     const uint8_t pg = KP_PAGE();
-    display_details_chrome_actions("PASSWORD", pg, 4,
+    display_details_chrome_actions(s_text_cb ? s_text_title : "PASSWORD", pg, 4,
                                    KP_PAGE_NAME[(pg + 1) & 3], "Back");
 
     char shown[KP_MAX + 1];
-    if (s_reveal) {
+    if (s_reveal || s_text_cb) {
         memcpy(shown, s_buf, s_len);
     } else {
         for (uint8_t i = 0; i < s_len; i++) shown[i] = '*';
     }
     shown[s_len] = '\0';
-    display_draw_string(UI_WIN_X, UI_WIN_Y, s_len ? shown : "enter password",
+    display_draw_string(UI_WIN_X, UI_WIN_Y, s_len ? shown : s_text_cb ? "type a name" : "enter password",
                         s_len ? UI_THEME_INK : UI_THEME_MUTED, UI_THEME_BG, 1);
 
     for (uint8_t r = 0; r < 3; r++) {
@@ -85,7 +89,8 @@ static void kp_render(uint8_t page)
                         UI_THEME_INK, UI_THEME_BG, 1);
     display_draw_string(UI_WIN_X + KP_KEY_W * 4, cy + 1, "spc",
                         UI_THEME_INK, UI_THEME_BG, 1);
-    display_draw_string(UI_WIN_X + KP_KEY_W * 6, cy + 1, s_reveal ? "hide" : "show",
+    display_draw_string(UI_WIN_X + KP_KEY_W * 6, cy + 1,
+                        s_text_cb ? "" : s_reveal ? "hide" : "show",
                         UI_THEME_MUTED, UI_THEME_BG, 1);
     display_draw_string(UI_WIN_X + KP_KEY_W * 8, cy + 1, "OK",
                         s_len ? COLOR_SAFE : UI_THEME_MUTED, UI_THEME_BG, 1);
@@ -93,7 +98,9 @@ static void kp_render(uint8_t page)
 
 static void put(char c)
 {
-    if (s_len >= KP_MAX) return;
+    if (s_len >= (s_text_cb ? s_text_max : KP_MAX)) return;
+
+    if (s_text_cb && s_len == 0 && c >= 'a' && c <= 'z') c = (char)(c - 32);
     s_buf[s_len++] = c;
     s_buf[s_len] = '\0';
 }
@@ -126,7 +133,10 @@ static bool kp_tap(int x, int y)
     else if (col < 6) { put(' '); }
     else if (col < 8) { s_reveal = !s_reveal; }
     else {
-        if (s_len) {
+        if (s_len && s_text_cb) {
+            s_text_cb(s_buf);
+            wipe();
+        } else if (s_len) {
 
             if (canary_set_credential(s_buf) == ESP_OK) {
                 s_committed = true;
@@ -152,5 +162,16 @@ const sc_page_t *canary_keypad_open(void)
 {
 
     canary_keypad_reset();
+    s_text_cb = NULL;
+    return &page_keypad;
+}
+
+const sc_page_t *keypad_open_text(const char *title, uint8_t max,
+                                  void (*commit)(const char *text))
+{
+    canary_keypad_reset();
+    s_text_cb    = commit;
+    s_text_title = title;
+    s_text_max   = max < KP_MAX ? max : KP_MAX;
     return &page_keypad;
 }

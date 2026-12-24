@@ -24,11 +24,41 @@
 #include <string.h>
 #include <stdarg.h>
 #include <ctype.h>
+#include <time.h>
+
+static volatile bool    s_pos_ok;
+static volatile int32_t s_pos_lat, s_pos_lon;
+
+void capture_set_position(bool valid, int32_t lat_e7, int32_t lon_e7)
+{
+    s_pos_lat = lat_e7; s_pos_lon = lon_e7; s_pos_ok = valid;
+}
+
+static size_t cw_ring_write(char *line, size_t len)
+{
+    char ins[80]; int k = 0;
+    if (s_pos_ok)
+        k += snprintf(ins + k, sizeof(ins) - k, ",\"lat\":%.7f,\"lon\":%.7f",
+                      s_pos_lat / 1e7, s_pos_lon / 1e7);
+    time_t now = time(NULL);
+    if (now > 1704067200)
+        k += snprintf(ins + k, sizeof(ins) - k, ",\"utc\":%lld", (long long)now);
+    char *at = k > 0 ? strstr(line, "\"ts_us\":") : NULL;
+    if (at && len + (size_t)k + 1 < 3072) {
+        at += 8;
+        while (*at == '-' || (*at >= '0' && *at <= '9')) at++;
+        memmove(at + k, at, len - (size_t)(at - line) + 1);
+        memcpy(at, ins, (size_t)k);
+        len += (size_t)k;
+    }
+    return capture_ring_write(line, len);
+}
+#define capture_ring_write(l, n) cw_ring_write((l), (n))
 
 static const char *TAG = "sc_capwrt";
 
 #ifndef SNIFFCHECK_FW_VERSION
-#define SNIFFCHECK_FW_VERSION  "87.0.114"
+#define SNIFFCHECK_FW_VERSION  "2.1.39"
 #endif
 #ifndef SNIFFCHECK_FW_COMMIT
 #define SNIFFCHECK_FW_COMMIT   "dev"

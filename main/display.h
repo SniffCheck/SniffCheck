@@ -73,7 +73,10 @@ typedef enum {
     UIT_COUNT
 } ui_theme_slot_t;
 
-typedef enum { UI_THEME_LIGHT = 0, UI_THEME_DARK = 1, UI_THEME_MODES } ui_theme_mode_t;
+typedef enum {
+    UI_THEME_LIGHT = 0, UI_THEME_DARK = 1, UI_THEME_MIDNIGHT = 2,
+    UI_THEME_CONTRAST = 3, UI_THEME_CONTRAST_DARK = 4, UI_THEME_MODES
+} ui_theme_mode_t;
 
 extern const uint16_t *g_ui_theme;
 
@@ -155,12 +158,13 @@ void      display_blit_verdict_lg(int y, uint8_t verdict);
 #define SBAR_W       12
 #define SBAR_X       (CARD_X + CARD_W - SBAR_W - 2)
 
+extern int g_ui_strip_h;
 #if SC_PANEL_LARGE
 #define UI_WIN_X     (CARD_X + 2)
 #define UI_WIN_Y     (TITLE_Y + TITLE_H + 1)
 #define UI_WIN_W     (SBAR_X - UI_WIN_X)
 
-#define UI_WIN_H     (CARD_Y + CARD_H - 1 - UI_WIN_Y)
+#define UI_WIN_H     (CARD_Y + CARD_H - 1 - UI_WIN_Y - g_ui_strip_h)
 #else
 #define UI_WIN_X     0
 #define UI_WIN_Y     0
@@ -190,6 +194,17 @@ void display_draw_scrollbar(int first_visible, int visible, int total);
 #define UI_ROW_H     14
 
 void display_page_begin(void);
+
+const char *display_clock_text(void);
+void display_sleep_screen(const char *clock, const char *l1, const char *l2, const char *l3);
+void display_title_clock(void);
+
+void display_set_battery(int pct);
+
+void display_glass_release(void);
+
+void display_set_redact(bool on, size_t (*fn)(const char *p));
+bool display_redact_on(void);
 
 int display_fit_cols(char *buf, size_t buflen, int cols);
 int display_draw_wrapped(int x, int y, const char *text,

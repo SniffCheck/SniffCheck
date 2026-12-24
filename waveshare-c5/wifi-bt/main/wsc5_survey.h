@@ -8,6 +8,8 @@ bool wsc5_survey_start(void);
 
 bool wsc5_survey_start_act(uint8_t action);
 
+bool wsc5_survey_start_sel(uint8_t action, bool sdr, bool zigbee);
+
 int  wsc5_survey_boot_check(void);
 int  wsc5_survey_action(void);
 bool wsc5_survey_open(void);

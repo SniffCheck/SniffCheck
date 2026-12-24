@@ -102,8 +102,14 @@ static bool sample(void)
     s_raw_x = rx;
     s_raw_y = ry;
 
+#if SC_PANEL_PORTRAIT
+
+    s_px = map_axis(rx, RAW_X_MIN, RAW_X_MAX, DISPLAY_W, RAW_X_INVERT);
+    s_py = map_axis(ry, RAW_Y_MIN, RAW_Y_MAX, DISPLAY_H, !RAW_Y_INVERT);
+#else
     s_px = map_axis(ry, RAW_Y_MIN, RAW_Y_MAX, DISPLAY_W, RAW_Y_INVERT);
     s_py = map_axis(rx, RAW_X_MIN, RAW_X_MAX, DISPLAY_H, RAW_X_INVERT);
+#endif
     return true;
 }
 

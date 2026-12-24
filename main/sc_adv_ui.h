@@ -48,6 +48,10 @@ bool sc_adv_back(void);
 
 bool sc_adv_active(void);
 
+void sc_adv_close(void);
+
+int sc_adv_levels_above(const sc_page_t *p);
+
 uint8_t sc_adv_page_index(void);
 const sc_page_t *sc_adv_top_page(void);
 void sc_adv_set_page_index(uint8_t page);

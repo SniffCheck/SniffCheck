@@ -18,7 +18,7 @@
 #include "sc_plat_sniff.h"
 #include "sc_plat.h"
 #include "sc_plat_results.h"
-#include "wsc5_pins.h"
+#include "plat_board.h"
 #include "zparse.h"
 
 static const char *TAG = "ieee154";
@@ -372,7 +372,7 @@ void app_main(void)
     usb_serial_jtag_driver_config_t usb = USB_SERIAL_JTAG_DRIVER_CONFIG_DEFAULT();
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
     usb_serial_jtag_vfs_use_driver();
-    gpio_config_t btn = { .pin_bit_mask = 1ULL << WSC5_PIN_BOOT_BTN, .mode = GPIO_MODE_INPUT, .pull_up_en = 1 };
+    gpio_config_t btn = { .pin_bit_mask = 1ULL << PLAT_PIN_BOOT_BTN, .mode = GPIO_MODE_INPUT, .pull_up_en = 1 };
     gpio_config(&btn);
 
     sc_plat_init();
@@ -434,7 +434,7 @@ void app_main(void)
         if (stage >= 0) snprintf(s_status, sizeof(s_status), "Survey: ch %u, step %d of %d", s_ch, swept + 1, s_sched_n > NCH ? s_sched_n : NCH + REVISITS);
         else snprintf(s_status, sizeof(s_status), "%s ch %u  %d nets", s_hold ? "Holding" : "Sweeping", s_ch, s_nnet);
 
-        bool low = gpio_get_level(WSC5_PIN_BOOT_BTN) == 0;
+        bool low = gpio_get_level(PLAT_PIN_BOOT_BTN) == 0;
         low_ms = low ? low_ms + 10 : 0;
         if (low_ms == 30) { down_at = now; fired = false; }
         if (low_ms >= 30 && !fired && now - down_at >= HOLD_MS * 1000LL) { fired = true; s_hold = !s_hold; }

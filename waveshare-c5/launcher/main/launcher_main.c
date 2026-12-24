@@ -15,7 +15,7 @@
 #include "lcd.h"
 #include "sc_plat.h"
 #include "sc_plat_style.h"
-#include "wsc5_pins.h"
+#include "plat_board.h"
 
 static const char *TAG = "launcher";
 
@@ -152,7 +152,7 @@ static void card(int y, int h, bool sel)
 static const char *fw_ident(const slot_t *s)
 {
     static const struct { const char *proj, *name; } k[] = {
-        { "sniffcheck_wsc5", "SniffCheck" }, { "sc_ieee154", "802.15.4 sniffer" },
+        { "sniffcheck_wsc5", "SniffCheck" }, { "sniffcheck_cyd", "SniffCheck" }, { "sc_ieee154", "802.15.4 sniffer" },
         { "sc_sdr", "SDR spectrum" },
     };
     const char *name = s->project;
@@ -306,7 +306,7 @@ typedef enum { EV_NONE, EV_PRESS, EV_HOLD } ev_t;
 static ev_t button_poll(void)
 {
     static int low_ms; static int64_t down_at; static bool fired;
-    bool low = gpio_get_level(WSC5_PIN_BOOT_BTN) == 0;
+    bool low = gpio_get_level(PLAT_PIN_BOOT_BTN) == 0;
     low_ms = low ? low_ms + 10 : 0;
     if (low_ms == DEBOUNCE_MS) { down_at = esp_timer_get_time(); fired = false; }
     if (low_ms >= DEBOUNCE_MS && !fired && esp_timer_get_time() - down_at >= HOLD_MS * 1000LL) {
@@ -350,7 +350,7 @@ void app_main(void)
     ESP_ERROR_CHECK(usb_serial_jtag_driver_install(&usb));
     usb_serial_jtag_vfs_use_driver();
 
-    gpio_config_t btn = { .pin_bit_mask = 1ULL << WSC5_PIN_BOOT_BTN, .mode = GPIO_MODE_INPUT,
+    gpio_config_t btn = { .pin_bit_mask = 1ULL << PLAT_PIN_BOOT_BTN, .mode = GPIO_MODE_INPUT,
                           .pull_up_en = GPIO_PULLUP_ENABLE };
     gpio_config(&btn);
 
