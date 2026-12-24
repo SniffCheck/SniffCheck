@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SniffCheck Web Flasher</title>
+<link rel="icon" href="favicon.png">
+<style>
+:root{color-scheme:light;--bg:#ffd93b;--panel:#fff7d6;--panelw:#ffc24a;--line:#2b1a08;--txt:#2b1a08;--dim:#6b5230;--go:#2f7fd6;--gotxt:#fff;--bad:#b3261e}
+@media (prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#241a0e;--panel:#3a2a18;--panelw:#5a4022;--line:#c98f3c;--txt:#ffeccb;--dim:#cdb48a;--go:#6db3f2;--gotxt:#14202c;--bad:#ff9c8f}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:16px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:44rem;margin:0 auto;padding:1.25rem 1rem 3rem}
+header{display:flex;align-items:center;gap:1rem;margin-bottom:1rem}
+header img{width:72px;height:72px;object-fit:contain}
+h1{margin:0;font-size:1.6rem;line-height:1.2}
+header p{margin:.15rem 0 0;color:var(--dim)}
+section{background:var(--panel);border:3px solid var(--line);border-radius:14px;padding:1rem;margin:0 0 1rem}
+fieldset{border:0;padding:0;margin:0}
+legend,h2{font-weight:700;font-size:1.05rem;margin:0 0 .6rem;padding:0}
+.opts{display:grid;gap:.6rem;grid-template-columns:repeat(auto-fit,minmax(12rem,1fr))}
+.opt{position:relative;display:block;border:2px solid var(--line);border-radius:10px;padding:.7rem .8rem;cursor:pointer}
+.opt b{display:block}
+.opt span{display:block;font-size:.88rem;color:var(--dim)}
+.opt input{position:absolute;opacity:0}
+.opt:has(input:checked){background:var(--panelw)}
+.opt:has(input:checked) span{color:var(--txt)}
+.opt:has(input:focus-visible),button:focus-visible{outline:3px solid var(--go);outline-offset:2px}
+.opt:has(input:disabled){cursor:default;opacity:.6}
+button{font:inherit;font-weight:700;width:100%;padding:.8rem;border:3px solid var(--line);border-radius:12px;background:var(--go);color:var(--gotxt);cursor:pointer}
+button:disabled{opacity:.5;cursor:default}
+#status{margin:.75rem 0 0;font-weight:600;min-height:1.5em}
+#status.bad{color:var(--bad)}
+#bar{height:14px;border:2px solid var(--line);border-radius:8px;overflow:hidden;margin-top:.6rem}
+#fill{height:100%;width:0;background:var(--go)}
+details{margin-top:.75rem}
+summary{cursor:pointer}
+pre{white-space:pre-wrap;overflow-wrap:anywhere;font:.8rem/1.45 ui-monospace,Menlo,Consolas,monospace;max-height:16rem;overflow-y:auto;margin:.5rem 0 0}
+ul{margin:0;padding-left:1.2rem}
+li+li{margin-top:.35rem}
+a{color:inherit}
+footer{font-size:.88rem}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+<header>
+  <img src="pup.png" alt="">
+  <div>
+    <h1>SniffCheck Web Flasher</h1>
+    <p id="version">&nbsp;</p>
+  </div>
+</header>
+
+<section id="unsupported" hidden>
+  <h2>This browser can't flash over USB</h2>
+  Open this page in Chrome or Edge on a computer. Phones, tablets, Firefox and
+  Safari can't do it.
+</section>
+
+<section>
+  <fieldset id="boards">
+    <legend>1. Your board</legend>
+    <div class="opts" id="boardopts"></div>
+  </fieldset>
+</section>
+
+<section>
+  <fieldset id="modes">
+    <legend>2. What to do</legend>
+    <div class="opts">
+      <label class="opt"><input type="radio" name="mode" value="update"><b>Update</b><span>For a board already running SniffCheck. Keeps your settings, pup and learned places.</span></label>
+      <label class="opt"><input type="radio" name="mode" value="fresh"><b>Fresh install</b><span>For a new board. Erases everything on it first.</span></label>
+    </div>
+  </fieldset>
+</section>
+
+<section>
+  <h2>3. Plug it in and start</h2>
+  <button id="go" disabled>Pick a board and an option first</button>
+  <p id="status" role="status"></p>
+  <div id="bar" hidden><div id="fill"></div></div>
+  <details id="logbox" hidden><summary>Details</summary><pre id="log"></pre></details>
+</section>
+
+<section>
+  <h2>If it doesn't work</h2>
+  <ul>
+    <li>Use a USB data cable, and close anything else using the board's serial port.</li>
+    <li>If the board isn't found: unplug it, hold BOOT, plug it back in, let go, and try again.</li>
+    <li>If the screen stays dark afterwards, unplug the board and plug it back in.</li>
+    <li>The Waveshare and the NM-CYD-C5 look the same to a browser. If the screen is wrong, check which board you picked.</li>
+  </ul>
+</section>
+
+<footer>
+  <a href="https://github.com/SniffCheck/SniffCheck">Source</a> ·
+  <a href="https://github.com/SniffCheck/SniffCheck/releases">Releases</a> ·
+  Flash engine: <a href="https://github.com/adafruit/Adafruit_WebSerial_ESPTool">Adafruit WebSerial ESPTool</a>
+  (<a href="esptool/LICENSE.md">MIT</a>)
+</footer>
+</main>
+<script type="module" src="flash.js"></script>
+</body>
+</html>

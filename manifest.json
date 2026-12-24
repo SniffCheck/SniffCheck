@@ -1,0 +1,176 @@
+{
+ "version": "2.1.40",
+ "boards": [
+  {
+   "id": "nm-cyd-c5",
+   "name": "NM-CYD-C5",
+   "what": "Wi-Fi, Bluetooth, Zigbee, Thread and SDR.",
+   "chip": "ESP32-C5",
+   "parts": [
+    {
+     "name": "SniffCheck",
+     "offset": 2097152,
+     "size": 2866544,
+     "md5": "13f59a903186de6c5654ce6b07777e2c",
+     "file": "firmware/13f59a903186.bin"
+    },
+    {
+     "name": "SDR",
+     "offset": 7864320,
+     "size": 847584,
+     "md5": "ecfb72aafa35f143f40e3921fb5ad6d2",
+     "file": "firmware/ecfb72aafa35.bin"
+    },
+    {
+     "name": "Zigbee and Thread",
+     "offset": 6291456,
+     "size": 396096,
+     "md5": "ad491091bea902ebae8d0ee7a53f1110",
+     "file": "firmware/ad491091bea9.bin"
+    },
+    {
+     "name": "launcher",
+     "offset": 131072,
+     "size": 286144,
+     "md5": "a202dfa975c01202a2386973f6ed2d21",
+     "file": "firmware/a202dfa975c0.bin"
+    },
+    {
+     "name": "device database",
+     "offset": 11534336,
+     "size": 1745020,
+     "md5": "a2f1ddbecd86762c6a6ccc3b06a5b32e",
+     "file": "firmware/a2f1ddbecd86.bin"
+    },
+    {
+     "name": "partition table",
+     "offset": 32768,
+     "size": 3072,
+     "md5": "da32cf7335432f7b7647ec0190843dd6",
+     "file": "firmware/da32cf733543.bin"
+    },
+    {
+     "name": "bootloader",
+     "offset": 8192,
+     "size": 22896,
+     "md5": "181aad5e3a9d45a92d3297b4c6a98951",
+     "file": "firmware/181aad5e3a9d.bin"
+    },
+    {
+     "name": "boot settings",
+     "offset": 61440,
+     "size": 8192,
+     "md5": "84d04c9d6cc8ef35bf825d51a5277699",
+     "file": "firmware/84d04c9d6cc8.bin"
+    }
+   ]
+  },
+  {
+   "id": "waveshare-c5",
+   "name": "Waveshare ESP32-C5 Touch LCD 2.8",
+   "what": "Wi-Fi, Bluetooth, Zigbee, Thread and SDR.",
+   "chip": "ESP32-C5",
+   "parts": [
+    {
+     "name": "SniffCheck",
+     "offset": 2097152,
+     "size": 2826016,
+     "md5": "ccd338ce74345e9ff8b3830fd29c7c93",
+     "file": "firmware/ccd338ce7434.bin"
+    },
+    {
+     "name": "SDR",
+     "offset": 7864320,
+     "size": 871920,
+     "md5": "ce576694fa47514804c0c782d7677560",
+     "file": "firmware/ce576694fa47.bin"
+    },
+    {
+     "name": "Zigbee and Thread",
+     "offset": 6291456,
+     "size": 421920,
+     "md5": "b09c602ec9755b36ab54501655499f83",
+     "file": "firmware/b09c602ec975.bin"
+    },
+    {
+     "name": "launcher",
+     "offset": 131072,
+     "size": 311968,
+     "md5": "44081dd44b4b1d5b1942d4ab3c7326fd",
+     "file": "firmware/44081dd44b4b.bin"
+    },
+    {
+     "name": "device database",
+     "offset": 11534336,
+     "size": 1745020,
+     "md5": "a2f1ddbecd86762c6a6ccc3b06a5b32e",
+     "file": "firmware/a2f1ddbecd86.bin"
+    },
+    {
+     "name": "partition table",
+     "offset": 32768,
+     "size": 3072,
+     "md5": "da32cf7335432f7b7647ec0190843dd6",
+     "file": "firmware/da32cf733543.bin"
+    },
+    {
+     "name": "bootloader",
+     "offset": 8192,
+     "size": 22896,
+     "md5": "786b2f7aee992a431c9a51286c363d56",
+     "file": "firmware/786b2f7aee99.bin"
+    },
+    {
+     "name": "boot settings",
+     "offset": 61440,
+     "size": 8192,
+     "md5": "84d04c9d6cc8ef35bf825d51a5277699",
+     "file": "firmware/84d04c9d6cc8.bin"
+    }
+   ]
+  },
+  {
+   "id": "tdisplay-s3",
+   "name": "LilyGO T-Display-S3",
+   "what": "Surveillance detector.",
+   "chip": "ESP32-S3",
+   "parts": [
+    {
+     "name": "SniffCheck",
+     "offset": 131072,
+     "size": 2725136,
+     "md5": "0fc3c8a138bc03d6d0e662e61f496435",
+     "file": "firmware/0fc3c8a138bc.bin"
+    },
+    {
+     "name": "device database",
+     "offset": 6422528,
+     "size": 1745020,
+     "md5": "a2f1ddbecd86762c6a6ccc3b06a5b32e",
+     "file": "firmware/a2f1ddbecd86.bin"
+    },
+    {
+     "name": "partition table",
+     "offset": 32768,
+     "size": 3072,
+     "md5": "46bec5ebfbe6e2efa9a5578c26229583",
+     "file": "firmware/46bec5ebfbe6.bin"
+    },
+    {
+     "name": "bootloader",
+     "offset": 0,
+     "size": 21024,
+     "md5": "b23e622bbd910c8533cb89867efb2ddb",
+     "file": "firmware/b23e622bbd91.bin"
+    },
+    {
+     "name": "boot settings",
+     "offset": 65536,
+     "size": 8192,
+     "md5": "84d04c9d6cc8ef35bf825d51a5277699",
+     "file": "firmware/84d04c9d6cc8.bin"
+    }
+   ]
+  }
+ ]
+}
